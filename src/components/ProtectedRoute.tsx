@@ -2,7 +2,7 @@ import { Navigate, useLocation } from "react-router";
 import { useAuth } from '../contexts/auth';
 import { type ReactNode } from "react";
 import { MessageCircle, LogOut } from "lucide-react";
-import { hasGroupScopedAccess, isKnownUserStatus } from '../types/auth';
+import { canAccessAttendance, isKnownUserStatus } from '../types/auth';
 
 // Admin WhatsApp number
 const ADMIN_WA_NUMBER = "6285156775933"; // Ganti dengan nomor WhatsApp admin
@@ -12,14 +12,14 @@ interface ProtectedRouteProps {
     children: ReactNode;
     adminOnly?: boolean;
     superAdminOnly?: boolean;
-    attendanceDisabledForGroupScopedUsers?: boolean;
+    attendanceOnly?: boolean;
 }
 
 export default function ProtectedRoute({
     children,
     adminOnly = false,
     superAdminOnly = false,
-    attendanceDisabledForGroupScopedUsers = false,
+    attendanceOnly = false,
 }: ProtectedRouteProps) {
     const { user, profile, loading, signOut } = useAuth();
     const location = useLocation();
@@ -104,7 +104,7 @@ export default function ProtectedRoute({
         return <Navigate to="/" replace />;
     }
 
-    if (attendanceDisabledForGroupScopedUsers && hasGroupScopedAccess(profile)) {
+    if (attendanceOnly && !canAccessAttendance(profile)) {
         return <Navigate to="/" replace />;
     }
 

@@ -35,3 +35,13 @@ export function hasGroupScopedAccess(
 ): boolean {
     return profile?.status === 3 || profile?.status === 5;
 }
+
+export function canAccessAttendance(
+    profile: Pick<UserProfile, 'status' | 'kelompok'> | null | undefined,
+): boolean {
+    if (!profile) return false;
+    // Super Admin & Admin: akses penuh
+    if (profile.status === 0 || profile.status === 1) return true;
+    // Selain superadmin dan admin, role apapun boleh asalkan kelompok 1
+    return profile.kelompok === 'Kelompok 1';
+}
