@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import ProtectedRoute from './components/ProtectedRoute';
-import Sidebar from './components/Sidebar';
+import ProtectedRoute from './components/layout/ProtectedRoute';
+import Sidebar from './components/layout/Sidebar';
 import { readBooleanPreference, writePreference } from './lib/storage';
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));

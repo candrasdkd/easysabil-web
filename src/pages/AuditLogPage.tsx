@@ -1,4 +1,4 @@
-import AuditLog from '../components/AuditLog';
+import AuditLog from '../components/audit/AuditLog';
 
 export default function AuditLogPage() {
     return (

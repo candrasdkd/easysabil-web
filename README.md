@@ -28,9 +28,9 @@ Make sure you have Node JS and NPM (or Yarn/PNPM) installed on your machine.
 
 ### 1. Installation
 
-Clone the repository and install the dependencies:
+Clone the repository and install the dependencies with Yarn (the repo keeps only `yarn.lock`):
 ```bash
-npm install
+yarn install
 ```
 
 ### 2. Environmental Variables (Firebase Setup)
@@ -76,7 +76,8 @@ The application expects the following collections in your Firebase Firestore:
 3. `users`: Stores application users, their roles (e.g., admin), and access permissions.
 4. `category_orders`: List of available categories/products for ordering.
 5. `orders`: Individual order transactions, containing payment statuses and buyer info.
-6. `attendance_logs`: Daily attendance records keyed by unique dates.
+6. `attendance_sessions`: One document per date and kelompok (`YYYY-MM-DD__kelompok-n`) holding each member's attendance record.
+7. `audit_logs`: Who created, changed, imported or deleted what.
 
 > **Security Note**: Aturan keamanan Firestore dikelola di dalam file [`firestore.rules`](./firestore.rules) dan dikonfigurasi melalui [`firebase.json`](./firebase.json). Untuk menerapkan aturan ke Firebase:
 > ```bash
@@ -87,18 +88,29 @@ The application expects the following collections in your Firebase Firestore:
 
 ```text
 src/
-├── components/    # Reusable UI and feature views
-├── contexts/      # React providers and context hooks
-├── hooks/         # Reusable view-model hooks
-├── lib/           # Framework-agnostic cache, error, and storage helpers
-├── pages/         # Route-level entry points (loaded lazily)
-├── repositories/  # Firestore reads/writes and document normalization
-├── store/         # Zustand state, caching, invalidation, and request guards
-├── types/         # Shared domain contracts
-└── utils/         # Export, audit, and formatting utilities
+├── components/
+│   ├── attendance/  # Absensi: input harian dan rekap
+│   ├── audit/       # Daftar audit log
+│   ├── census/      # Rekap total sensus
+│   ├── common/      # Komponen umum (modal konfirmasi, date picker)
+│   ├── dashboard/   # Ringkasan dashboard
+│   ├── layout/      # Sidebar dan ProtectedRoute
+│   ├── members/     # Daftar, tambah, ubah, dan detail anggota sensus
+│   ├── orders/      # Pemesanan: kategori, daftar pesanan, modal
+│   └── pwa/         # Prompt install dan update PWA
+├── constants/     # Nilai domain tetap (kelompok, jenjang, jenis kelamin, dll.)
+├── contexts/      # AuthProvider dan hook useAuth
+├── hooks/         # Hook view-model yang dipakai ulang
+├── lib/           # Helper tanpa Firebase: peran (roles), format, cache, error, storage
+├── pages/         # Entry point per route (lazy-loaded)
+├── repositories/  # Semua baca/tulis Firestore dan normalisasi dokumen
+├── store/         # State Zustand, cache, invalidasi, dan request guard
+└── types/         # Kontrak tipe domain
 ```
 
 Keep Firestore queries in `repositories`, server-state coordination in `store`, and rendering logic in `components`/`pages`. This separation keeps Firebase details out of the UI and makes domain logic easier to test.
+
+Role checks go through the helpers in `src/lib/roles.ts` (`isAdmin`, `isKelompokScoped`, `canManageOrders`, ...) instead of comparing `profile.status` numbers inline. Keep them in sync with the matching functions in `firestore.rules`.
 
 ## Quality Checks
 

@@ -1,8 +1,8 @@
 import AppRoutes from './routes'
 import "./App.css";
-import InstallPWA from './components/InstallPWA';
-import UpdatePrompt from './components/UpdatePrompt';
-import { AuthProvider } from './contexts/AuthContext';
+import InstallPWA from './components/pwa/InstallPWA';
+import UpdatePrompt from './components/pwa/UpdatePrompt';
+import { AuthProvider } from './contexts/AuthProvider';
 import { Toaster } from 'react-hot-toast';
 
 function App() {

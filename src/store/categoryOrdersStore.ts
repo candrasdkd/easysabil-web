@@ -6,9 +6,9 @@ import {
     removeOrderCategory,
     saveOrderCategory,
 } from '../repositories/categoryOrdersRepository';
-import type { OrderCategory, OrderCategoryInput } from '../types/Order';
+import type { OrderCategory, OrderCategoryInput } from '../types/order';
 
-export type { OrderCategory } from '../types/Order';
+export type { OrderCategory } from '../types/order';
 
 interface MutationResult {
     success: boolean;

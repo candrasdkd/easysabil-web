@@ -1,4 +1,5 @@
-import { useAuth, STATUS_LABELS } from '../contexts/auth';
+import { useAuth } from '../contexts/auth';
+import { ROLE_LABELS } from '../lib/roles';
 import { User, Mail, Shield, Users, CheckCircle, XCircle } from 'lucide-react';
 
 export default function ProfilePage() {
@@ -6,8 +7,8 @@ export default function ProfilePage() {
 
     if (!profile) return null;
 
-    const statusLabel = STATUS_LABELS[profile.status] ?? 'Unknown';
-    const statusColor = profile.status <= 1 ? 'bg-blue-100 text-blue-700' : 'bg-blue-100 text-blue-700';
+    const statusLabel = ROLE_LABELS[profile.status] ?? 'Unknown';
+    const statusColor = 'bg-blue-100 text-blue-700';
 
     const fields = [
         {

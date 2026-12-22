@@ -1,6 +1,5 @@
-import MemberDetail from '../components/MemberDetail'
-// import type { Member } from '../types/Member'
+import MemberDetail from '../components/members/MemberDetail'
 
-export default function MembersDetailPage() {
+export default function MemberDetailPage() {
     return <MemberDetail />
 }

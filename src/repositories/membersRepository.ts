@@ -1,23 +1,37 @@
 import {
+    addDoc,
     collection,
+    deleteDoc,
+    deleteField,
     doc,
     getDoc,
     getDocs,
     orderBy,
     query,
+    serverTimestamp,
+    setDoc,
+    updateDoc,
     where,
     type DocumentData,
     type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
-import type { Member } from '../types/Member';
-import { hasGroupScopedAccess, type UserProfile } from '../types/auth';
-import { isMudaMudiLevel } from '../constants/mudaMudiOptions';
+import type { Member, MudaMudiInfo } from '../types/member';
+import { MUDA_MUDI_INFO_DOC_ID, isMudaMudiLevel } from '../constants/member';
+import { commitInBatches } from './batchWrites';
+import {
+    isDesaLevel,
+    isKelompokScoped,
+    isMudaMudiPengurus,
+    type RoleProfile,
+} from '../lib/roles';
 
-const ALL_MEMBERS_ROLES = new Set([0, 1, 2, 4]);
-const MUDA_ROLES = new Set([4, 5]);
+const MEMBERS_COLLECTION = 'sensus';
+const MUDA_MUDI_INFO_COLLECTION = 'muda_mudi_info';
 
-export type RoleProfile = Pick<UserProfile, 'status'> & Partial<Pick<UserProfile, 'kelompok'>>;
+const memberRef = (memberId: string) => doc(db, MEMBERS_COLLECTION, memberId);
+const mudaMudiInfoRef = (memberId: string) =>
+    doc(db, MEMBERS_COLLECTION, memberId, MUDA_MUDI_INFO_COLLECTION, MUDA_MUDI_INFO_DOC_ID);
 
 function stringValue(value: unknown): string {
     return typeof value === 'string' ? value : value == null ? '' : String(value);
@@ -52,16 +66,16 @@ function mapMember(snapshot: QueryDocumentSnapshot<DocumentData>): Member {
 }
 
 async function fetchBaseMembers(profile: RoleProfile): Promise<Member[]> {
-    const scopedToKelompok = hasGroupScopedAccess(profile);
+    const scopedToKelompok = isKelompokScoped(profile);
     if (scopedToKelompok && !profile.kelompok) return [];
 
     const membersQuery = scopedToKelompok
         ? query(
-            collection(db, 'sensus'),
+            collection(db, MEMBERS_COLLECTION),
             where('kelompok', '==', profile.kelompok),
             orderBy('name', 'asc'),
         )
-        : query(collection(db, 'sensus'), orderBy('name', 'asc'));
+        : query(collection(db, MEMBERS_COLLECTION), orderBy('name', 'asc'));
 
     const snapshot = await getDocs(membersQuery);
     return snapshot.docs.map(mapMember);
@@ -79,7 +93,7 @@ async function enrichMudaMember(member: Member): Promise<Member> {
     };
 
     try {
-        const snapshot = await getDoc(doc(db, 'sensus', member.uuid, 'muda_mudi_info', 'detail'));
+        const snapshot = await getDoc(mudaMudiInfoRef(member.uuid));
         if (!snapshot.exists()) return { ...member, ...legacy };
 
         const data = snapshot.data();
@@ -96,19 +110,79 @@ async function enrichMudaMember(member: Member): Promise<Member> {
 
 export async function getActiveMembers(): Promise<Member[]> {
     const snapshot = await getDocs(
-        query(collection(db, 'sensus'), where('is_active', '==', true)),
+        query(collection(db, MEMBERS_COLLECTION), where('is_active', '==', true)),
     );
     return snapshot.docs.map(mapMember);
 }
 
 export async function getMembersByRole(profile: RoleProfile): Promise<Member[]> {
-    if (!ALL_MEMBERS_ROLES.has(profile.status) && !hasGroupScopedAccess(profile)) {
+    if (!isDesaLevel(profile) && !isKelompokScoped(profile)) {
         return [];
     }
 
     let members = await fetchBaseMembers(profile);
-    if (!MUDA_ROLES.has(profile.status)) return members;
+    if (!isMudaMudiPengurus(profile)) return members;
 
     members = members.filter((member) => isMudaMudiLevel(member.level));
     return Promise.all(members.map(enrichMudaMember));
+}
+
+/**
+ * Data mentah dokumen anggota, atau `null` kalau tidak ada. Dipakai form edit
+ * (untuk menghitung perubahan di audit log) dan halaman detail.
+ */
+export async function getMemberDocument(memberId: string): Promise<DocumentData | null> {
+    const snapshot = await getDoc(memberRef(memberId));
+    return snapshot.exists() ? snapshot.data() : null;
+}
+
+/** Info Muda/i dari subcollection, tanpa cadangan dari dokumen utama. */
+export async function getMudaMudiInfo(memberId: string): Promise<MudaMudiInfo | null> {
+    const snapshot = await getDoc(mudaMudiInfoRef(memberId));
+    return snapshot.exists() ? (snapshot.data() as MudaMudiInfo) : null;
+}
+
+export type MudaMudiInfoInput = Required<Pick<MudaMudiInfo, 'occupation_status' | 'sambung_ngaji_status'>>;
+
+export function saveMudaMudiInfo(memberId: string, info: MudaMudiInfoInput, actorUid: string): Promise<void> {
+    return setDoc(mudaMudiInfoRef(memberId), {
+        ...info,
+        updated_at: serverTimestamp(),
+        updated_by: actorUid,
+    }, { merge: true });
+}
+
+/** Membuat anggota baru dan mengembalikan ID dokumennya. */
+export async function createMember(data: DocumentData): Promise<string> {
+    const created = await addDoc(collection(db, MEMBERS_COLLECTION), data);
+    return created.id;
+}
+
+/**
+ * Mengubah dokumen anggota. `removeLegacyMudaMudiFields` menghapus salinan
+ * lama info Muda/i di dokumen utama setelah datanya tersimpan di subcollection.
+ */
+export function updateMember(
+    memberId: string,
+    data: DocumentData,
+    { removeLegacyMudaMudiFields = false }: { removeLegacyMudaMudiFields?: boolean } = {},
+): Promise<void> {
+    return updateDoc(memberRef(memberId), removeLegacyMudaMudiFields
+        ? { ...data, occupation_status: deleteField(), sambung_ngaji_status: deleteField() }
+        : data);
+}
+
+export function deleteMember(memberId: string): Promise<void> {
+    return deleteDoc(memberRef(memberId));
+}
+
+/** Menambah banyak anggota sekaligus (import Excel). */
+export function createMembers(records: readonly DocumentData[]): Promise<void> {
+    const membersCollection = collection(db, MEMBERS_COLLECTION);
+    return commitInBatches(records, (batch, record) => batch.set(doc(membersCollection), record));
+}
+
+/** Menghapus banyak anggota sekaligus (rollback import). */
+export function deleteMembers(memberIds: readonly string[]): Promise<void> {
+    return commitInBatches(memberIds, (batch, memberId) => batch.delete(memberRef(memberId)));
 }

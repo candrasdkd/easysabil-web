@@ -2,8 +2,8 @@ import { create } from 'zustand';
 import { CACHE_TTL, isCacheFresh } from '../lib/cache';
 import { getErrorMessage } from '../lib/errors';
 import { getFamiliesByRole } from '../repositories/familiesRepository';
-import type { RoleProfile } from '../repositories/membersRepository';
-import type { Family } from '../types/Member';
+import type { RoleProfile } from '../lib/roles';
+import type { Family } from '../types/member';
 
 interface FamiliesState {
     families: Family[];

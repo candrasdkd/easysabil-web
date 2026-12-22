@@ -16,7 +16,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/id';
 import { db } from '../firebase/client';
 import { getErrorCode } from '../lib/errors';
-import { getKelompokSlug } from '../constants/mudaMudiOptions';
+import { getKelompokSlug } from '../constants/kelompok';
 
 const SESSIONS_COLLECTION = 'attendance_sessions';
 

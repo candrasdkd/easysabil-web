@@ -1,10 +1,10 @@
 import { useCallback, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import MemberList from '../components/MemberList';
+import MemberList from '../components/members/MemberList';
 import { useAuth } from '../contexts/auth';
 import { useRoleMembersStore } from '../store/membersStore';
 
-export default function MembersListPage() {
+export default function MemberListPage() {
     const { profile } = useAuth();
 
     // Ambil members dari store (role-based, ter-cache)

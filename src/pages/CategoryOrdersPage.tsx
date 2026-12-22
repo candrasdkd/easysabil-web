@@ -1,5 +1,5 @@
-import CategoryOrder from '../components/CategoryOrder';
+import CategoryOrderList from '../components/orders/CategoryOrderList';
 
 export default function CategoryOrdersPage() {
-    return <CategoryOrder />;
+    return <CategoryOrderList />;
 }

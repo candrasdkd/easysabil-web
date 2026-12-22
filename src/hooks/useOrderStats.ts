@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { DataOrder } from '../types/Order';
+import type { DataOrder } from '../types/order';
 
 const MONEY_HOLDERS = ['Sutoyo', 'Riko', 'Candra', 'Fahmi', 'Fachih'];
 

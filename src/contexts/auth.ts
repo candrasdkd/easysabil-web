@@ -1,8 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { AuthContextValue, UserProfile } from '../types/auth';
-
-export { STATUS_LABELS } from '../types/auth';
-export type { UserProfile };
+import type { AuthContextValue } from '../types/auth';
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 

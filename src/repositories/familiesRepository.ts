@@ -1,4 +1,5 @@
 import {
+    addDoc,
     collection,
     deleteDoc,
     doc,
@@ -9,18 +10,15 @@ import {
     writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
-import { hasGroupScopedAccess } from '../types/auth';
-import type { Family } from '../types/Member';
-import { getKelompokSlug } from '../constants/mudaMudiOptions';
-import type { RoleProfile } from './membersRepository';
-
-/** Batas aman jumlah operasi per writeBatch (maksimal Firestore 500). */
-const BATCH_LIMIT = 450;
+import { isKelompokScoped, type RoleProfile } from '../lib/roles';
+import type { Family } from '../types/member';
+import { getKelompokSlug } from '../constants/kelompok';
+import { BATCH_LIMIT, commitInBatches } from './batchWrites';
 /** Batas jumlah nilai untuk operator `in` di Firestore. */
 const IN_QUERY_LIMIT = 30;
 
 export async function getFamiliesByRole(profile: RoleProfile): Promise<Family[]> {
-    const scopedToKelompok = hasGroupScopedAccess(profile);
+    const scopedToKelompok = isKelompokScoped(profile);
     if (scopedToKelompok && !profile.kelompok) return [];
 
     const familiesQuery = scopedToKelompok
@@ -116,4 +114,23 @@ export async function updateFamilyAndMembers(
 
 export function removeFamily(familyId: string): Promise<void> {
     return deleteDoc(doc(db, 'families', familyId));
+}
+
+export type FamilyInput = Pick<Family, 'name' | 'kelompok'>;
+
+/** Membuat keluarga baru dan mengembalikan ID dokumennya. */
+export async function createFamily(family: FamilyInput): Promise<string> {
+    const created = await addDoc(collection(db, 'families'), family);
+    return created.id;
+}
+
+/** Menambah banyak keluarga sekaligus (import Excel). */
+export function createFamilies(families: readonly FamilyInput[]): Promise<void> {
+    const familiesCollection = collection(db, 'families');
+    return commitInBatches(families, (batch, family) => batch.set(doc(familiesCollection), family));
+}
+
+/** Menghapus banyak keluarga sekaligus (rollback import). */
+export function deleteFamilies(familyIds: readonly string[]): Promise<void> {
+    return commitInBatches(familyIds, (batch, familyId) => batch.delete(doc(db, 'families', familyId)));
 }

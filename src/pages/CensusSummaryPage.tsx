@@ -1,5 +1,5 @@
-import TableTotalSensus from '../components/TableTotalSensus';
+import CensusSummary from '../components/census/CensusSummary';
 
 export default function CensusSummaryPage() {
-    return <TableTotalSensus />;
+    return <CensusSummary />;
 }

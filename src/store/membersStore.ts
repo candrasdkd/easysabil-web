@@ -4,9 +4,9 @@ import { getErrorMessage } from '../lib/errors';
 import {
     getActiveMembers,
     getMembersByRole,
-    type RoleProfile,
 } from '../repositories/membersRepository';
-import type { Member } from '../types/Member';
+import type { RoleProfile } from '../lib/roles';
+import type { Member } from '../types/member';
 
 interface FetchState {
     loading: boolean;
