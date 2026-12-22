@@ -12,6 +12,7 @@ import {
 
 import { getAuditLogs, type AuditLogCursor, type AuditLogRecord } from '../../repositories/auditLogsRepository';
 import { ROLE_LABELS } from '../../lib/roles';
+import { parseAuditChanges } from './auditChanges';
 
 dayjs.locale('id');
 
@@ -94,34 +95,27 @@ export default function AuditLog() {
 
     const formatChanges = (changesStr?: string) => {
         if (!changesStr) return null;
-        try {
-            const changes = JSON.parse(changesStr);
-            const keys = Object.keys(changes);
-            if (keys.length === 0) return null;
+        const rows = parseAuditChanges(changesStr);
+        if (rows === null) return <div className="mt-2 text-xs text-slate-500">{changesStr}</div>;
+        if (rows.length === 0) return null;
 
-            return (
-                <div className="mt-2 text-xs bg-slate-50 p-3 rounded border border-slate-100 space-y-1">
-                    {keys.map(key => {
-                        const oldVal = changes[key].old;
-                        const newVal = changes[key].new;
-                        // Skip if both are empty or null
-                        if ((oldVal === null || oldVal === '') && (newVal === null || newVal === '')) return null;
-
-                        return (
-                            <div key={key} className="grid grid-cols-[100px_1fr] md:grid-cols-[120px_1fr] gap-2">
-                                <span className="font-semibold text-slate-500">{key}:</span>
-                                <span className="truncate" title={`${oldVal || '(kosong)'} ➔ ${newVal || '(kosong)'}`}>
-                                    <span className="line-through text-rose-400 mr-1">{String(oldVal || '(kosong)')}</span>
-                                    <span className="text-emerald-600 font-medium">➔ {String(newVal || '(kosong)')}</span>
-                                </span>
-                            </div>
-                        );
-                    })}
-                </div>
-            );
-        } catch {
-            return <div className="mt-2 text-xs text-slate-500">{changesStr}</div>;
-        }
+        return (
+            <div className="mt-2 text-xs bg-slate-50 p-3 rounded border border-slate-100 space-y-1">
+                {rows.map(row => (
+                    <div key={row.key} className="grid grid-cols-[100px_1fr] md:grid-cols-[120px_1fr] gap-2">
+                        <span className="font-semibold text-slate-500">{row.key}:</span>
+                        {row.kind === 'diff' ? (
+                            <span className="truncate" title={`${row.oldValue} ➔ ${row.newValue}`}>
+                                <span className="line-through text-rose-400 mr-1">{row.oldValue}</span>
+                                <span className="text-emerald-600 font-medium">➔ {row.newValue}</span>
+                            </span>
+                        ) : (
+                            <span className="truncate text-slate-700 font-medium" title={row.value}>{row.value}</span>
+                        )}
+                    </div>
+                ))}
+            </div>
+        );
     };
 
     return (

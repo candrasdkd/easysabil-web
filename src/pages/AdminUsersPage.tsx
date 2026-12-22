@@ -52,7 +52,7 @@ export default function AdminUsersPage() {
                     uid,
                     targetUser?.email || uid,
                     currentUserProfile,
-                    { isActive: !currentIsActive },
+                    { isActive: { old: currentIsActive, new: !currentIsActive } },
                     `${!currentIsActive ? 'Mengaktifkan' : 'Menonaktifkan'} akun pengguna: ${targetUser?.email || uid}`
                 );
             }
@@ -77,7 +77,7 @@ export default function AdminUsersPage() {
                     uid,
                     targetUser?.email || uid,
                     currentUserProfile,
-                    { status: newStatus },
+                    { status: { old: targetUser?.status ?? null, new: newStatus } },
                     `Mengubah hak akses/role akun ${targetUser?.email || uid} menjadi ${ROLE_LABELS[newStatus] || newStatus}`
                 );
             }

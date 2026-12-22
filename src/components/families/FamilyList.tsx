@@ -100,7 +100,11 @@ export default function FamilyList() {
                 const changes = { name: form.name.trim(), kelompok: form.kelompok };
                 // Nama keluarga & kelompok anggotanya ikut diperbarui.
                 const updatedMembers = await updateFamilyAndMembers(editingFamily, changes);
-                await logAudit('UPDATE', 'FAMILY', editingFamily.id, changes.name, profile, { ...changes, updated_members: updatedMembers }, `Mengubah data keluarga: ${changes.name}`);
+                const auditChanges: Record<string, unknown> = {};
+                if (editingFamily.name !== changes.name) auditChanges.name = { old: editingFamily.name, new: changes.name };
+                if (editingFamily.kelompok !== changes.kelompok) auditChanges.kelompok = { old: editingFamily.kelompok, new: changes.kelompok };
+                auditChanges.updated_members = updatedMembers;
+                await logAudit('UPDATE', 'FAMILY', editingFamily.id, changes.name, profile, auditChanges, `Mengubah data keluarga: ${changes.name}`);
                 if (updatedMembers > 0) {
                     useMembersStore.getState().invalidate();
                     useRoleMembersStore.getState().invalidate();
