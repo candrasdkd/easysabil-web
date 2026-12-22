@@ -68,6 +68,9 @@ const EXPORT_COLUMNS = [
     { key: 'occupation_status', label: 'Status Pekerjaan', width: 22, getValue: (member: Member) => sanitizeExcelInput(member.occupation_status) },
     { key: 'sambung_ngaji_status', label: 'Status Sambung Ngaji', width: 24, getValue: (member: Member) => sanitizeExcelInput(member.sambung_ngaji_status) },
     { key: 'order', label: 'No Urut', width: 10, getValue: (member: Member) => member.order ?? '' },
+    // ID tetap jamaah (tidak berubah walau nama diganti). Dipakai aplikasi absensi
+    // untuk mencocokkan data saat impor ulang.
+    { key: 'uuid', label: 'ID Sensus', width: 38, getValue: (member: Member) => member.uuid },
 ] satisfies { key: string; label: string; width: number; getValue: (member: Member, index: number) => ExcelCell }[];
 
 type ExportColumnKey = (typeof EXPORT_COLUMNS)[number]['key'];
