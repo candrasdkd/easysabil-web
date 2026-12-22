@@ -1,5 +1,5 @@
 import { getKelompokSlug } from '../../constants/kelompok';
-import { isMudaMudiLevel } from '../../constants/member';
+import { DEFAULT_MEMBER_ORDER, isMudaMudiLevel } from '../../constants/member';
 import { isKelompokScoped, isMudaMudiPengurus } from '../../lib/roles';
 import type { AttendanceSession } from '../../repositories/attendanceRepository';
 import type { UserProfile } from '../../types/auth';
@@ -157,7 +157,7 @@ export function calculateRekap(
             kelompok: m.kelompok,
             level: m.level,
             gender: m.gender,
-            order: m.order || 99,
+            order: m.order || DEFAULT_MEMBER_ORDER,
             H: hCount,
             I: iCount,
             S: sCount,
