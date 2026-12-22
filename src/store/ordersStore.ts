@@ -8,7 +8,7 @@ import {
     removeOrder,
     saveOrder as persistOrder,
 } from '../repositories/ordersRepository';
-import type { DataDropdown, DataOrder } from '../types/Order';
+import type { DataDropdown, DataOrder } from '../types/order';
 
 interface MutationResult {
     success: boolean;
@@ -23,7 +23,7 @@ interface OrdersState {
     lastFetchedAt: number | null;
     lastFilterKey: string | null;
     error: string | null;
-    fetchOrders: (categoryFilterId: string | null, showAllData: boolean) => Promise<void>;
+    fetchOrders: (categoryFilterId: string | null) => Promise<void>;
     saveOrder: (
         orderData: Partial<DataOrder>,
         isUpdate: boolean,
@@ -50,8 +50,8 @@ export const useOrdersStore = create<OrdersState>((set, get) => ({
     lastFilterKey: null,
     error: null,
 
-    fetchOrders: async (categoryFilterId, showAllData) => {
-        const filterKey = `${categoryFilterId ?? 'all'}:${showAllData}`;
+    fetchOrders: async (categoryFilterId) => {
+        const filterKey = categoryFilterId || 'all';
         const { loading, lastFetchedAt, lastFilterKey } = get();
         const cacheIsFresh = isCacheFresh(lastFetchedAt, CACHE_TTL.standard)
             && lastFilterKey === filterKey;
@@ -61,7 +61,7 @@ export const useOrdersStore = create<OrdersState>((set, get) => ({
         const requestId = ++activeOrdersRequest;
         set({ loading: true, lastFilterKey: filterKey, error: null });
         try {
-            const orders = await getOrders(categoryFilterId, showAllData);
+            const orders = await getOrders(categoryFilterId);
             if (requestId !== activeOrdersRequest) return;
             set({
                 orders,

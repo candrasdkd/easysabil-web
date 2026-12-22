@@ -1,5 +1,5 @@
-import MemberCreate from '../components/MemberCreate'
+import MemberCreate from '../components/members/MemberCreate'
 
-export default function MembersCreatePage() {
+export default function MemberCreatePage() {
     return <MemberCreate />
 }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { collection, getDocs, doc, updateDoc } from 'firebase/firestore';
-import { db } from '../firebase/client';
 import toast from 'react-hot-toast';
-import { type UserProfile, useAuth, STATUS_LABELS } from '../contexts/auth';
+import { useAuth } from '../contexts/auth';
+import { ROLE_LABELS, isSuperAdmin } from '../lib/roles';
+import type { UserProfile } from '../types/auth';
 import { ChevronDown } from 'lucide-react';
-import { logAudit } from '../utils/auditLogger';
+import { logAudit } from '../repositories/auditLogsRepository';
+import { getUsers, setUserActive, setUserRole } from '../repositories/usersRepository';
 
 export default function AdminUsersPage() {
     const [users, setUsers] = useState<UserProfile[]>([]);
@@ -12,23 +13,18 @@ export default function AdminUsersPage() {
     const [togglingUids, setTogglingUids] = useState<Set<string>>(new Set());
     const { profile: currentUserProfile, user: currentUser } = useAuth();
 
-    const isSuperAdmin = currentUserProfile?.status === 0;
+    const viewerIsSuperAdmin = isSuperAdmin(currentUserProfile);
     // Admin hanya boleh mengaktifkan/menonaktifkan akun selain Super Admin
     // (lihat aturan users di firestore.rules).
-    const canToggleUser = (target: UserProfile) => isSuperAdmin || target.status !== 0;
+    const canToggleUser = (target: UserProfile) => viewerIsSuperAdmin || !isSuperAdmin(target);
 
     const fetchUsers = useCallback(async () => {
         setLoading(true);
         try {
-            const querySnapshot = await getDocs(collection(db, 'users'));
-            const fetchedUsers: UserProfile[] = [];
-            querySnapshot.forEach((docSnap) => {
-                const data = docSnap.data() as UserProfile;
-                if (data.uid === currentUser?.uid) return;
-                // Halaman ini hanya untuk Super Admin & Admin (routes.tsx: adminOnly).
-                fetchedUsers.push(data);
-            });
-            fetchedUsers.sort((a, b) => a.status - b.status);
+            // Halaman ini hanya untuk Super Admin & Admin (routes.tsx: adminOnly).
+            const fetchedUsers = (await getUsers())
+                .filter((u) => u.uid !== currentUser?.uid)
+                .sort((a, b) => a.status - b.status);
             setUsers(fetchedUsers);
         } catch (error) {
             console.error('Error fetching users:', error);
@@ -48,7 +44,7 @@ export default function AdminUsersPage() {
         setTogglingUids(prev => new Set(prev).add(uid));
         try {
             const targetUser = users.find(u => u.uid === uid);
-            await updateDoc(doc(db, 'users', uid), { isActive: !currentIsActive });
+            await setUserActive(uid, !currentIsActive);
             if (currentUserProfile) {
                 await logAudit(
                     'UPDATE',
@@ -70,10 +66,10 @@ export default function AdminUsersPage() {
     };
 
     const handleChangeStatus = async (uid: string, newStatus: number) => {
-        if (!isSuperAdmin) return;
+        if (!viewerIsSuperAdmin) return;
         try {
             const targetUser = users.find(u => u.uid === uid);
-            await updateDoc(doc(db, 'users', uid), { status: newStatus });
+            await setUserRole(uid, newStatus);
             if (currentUserProfile) {
                 await logAudit(
                     'UPDATE',
@@ -82,7 +78,7 @@ export default function AdminUsersPage() {
                     targetUser?.email || uid,
                     currentUserProfile,
                     { status: newStatus },
-                    `Mengubah hak akses/role akun ${targetUser?.email || uid} menjadi ${STATUS_LABELS[newStatus] || newStatus}`
+                    `Mengubah hak akses/role akun ${targetUser?.email || uid} menjadi ${ROLE_LABELS[newStatus] || newStatus}`
                 );
             }
             toast.success('Status pengurus berhasil diubah');
@@ -138,14 +134,14 @@ export default function AdminUsersPage() {
                                 <tr key={u.uid} className="hover:bg-slate-50 transition-colors">
                                     <td className="px-4 py-3 text-sm text-slate-800">{u.email}</td>
                                     <td className="px-4 py-3 text-sm">
-                                        {isSuperAdmin ? (
+                                        {viewerIsSuperAdmin ? (
                                             <div className="relative">
                                                 <select
                                                     value={u.status}
                                                     onChange={(e) => handleChangeStatus(u.uid, Number(e.target.value))}
                                                     className="appearance-none pl-3 pr-8 py-1.5 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                                                 >
-                                                    {Object.entries(STATUS_LABELS).map(([val, label]) => (
+                                                    {Object.entries(ROLE_LABELS).map(([val, label]) => (
                                                         <option key={val} value={Number(val)}>{label}</option>
                                                     ))}
                                                 </select>
@@ -153,7 +149,7 @@ export default function AdminUsersPage() {
                                             </div>
                                         ) : (
                                             <span className="px-2 py-1 text-xs font-medium bg-blue-50 text-blue-700 rounded-lg">
-                                                {STATUS_LABELS[u.status] ?? 'Unknown'}
+                                                {ROLE_LABELS[u.status] ?? 'Unknown'}
                                             </span>
                                         )}
                                     </td>

@@ -13,7 +13,8 @@ import {
     type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
-import type { DataDropdown, DataOrder } from '../types/Order';
+import { PILOT_KELOMPOK } from '../constants/kelompok';
+import type { DataDropdown, DataOrder } from '../types/order';
 
 function stringValue(value: unknown): string {
     return typeof value === 'string' ? value : value == null ? '' : String(value);
@@ -38,8 +39,8 @@ function mapOrder(snapshot: QueryDocumentSnapshot<DocumentData>): DataOrder {
     };
 }
 
-export async function getOrders(categoryFilterId: string | null, showAllData: boolean): Promise<DataOrder[]> {
-    const ordersQuery = categoryFilterId && !showAllData
+export async function getOrders(categoryFilterId: string | null): Promise<DataOrder[]> {
+    const ordersQuery = categoryFilterId
         ? query(
             collection(db, 'orders'),
             where('id_category_order', '==', categoryFilterId),
@@ -96,7 +97,7 @@ export async function getOrderDropdowns(): Promise<{
     const [membersSnapshot, categoriesSnapshot] = await Promise.all([
         getDocs(query(
             collection(db, 'sensus'),
-            where('kelompok', '==', 'Kelompok 1'),
+            where('kelompok', '==', PILOT_KELOMPOK),
             where('is_active', '==', true),
             orderBy('name', 'asc'),
         )),

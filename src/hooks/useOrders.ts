@@ -1,12 +1,12 @@
 import { useEffect, useCallback } from 'react';
 import { useOrdersStore, useOrderDropdownsStore } from '../store/ordersStore';
 
-export const useOrders = (categoryFilterId: string | null, showAllData: boolean) => {
+export const useOrders = (categoryFilterId: string | null) => {
     const { orders: dataOrder, loading, uploading, error, isInitialized, fetchOrders, saveOrder, deleteOrder, updatePayment } = useOrdersStore();
 
     const fetchDataOrder = useCallback(() => {
-        return fetchOrders(categoryFilterId, showAllData);
-    }, [categoryFilterId, showAllData, fetchOrders]);
+        return fetchOrders(categoryFilterId);
+    }, [categoryFilterId, fetchOrders]);
 
     useEffect(() => {
         fetchDataOrder();

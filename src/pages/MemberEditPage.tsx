@@ -1,5 +1,5 @@
-import MemberEdit from '../components/MemberEdit'
+import MemberEdit from '../components/members/MemberEdit'
 
-export default function MembersEditPage() {
+export default function MemberEditPage() {
     return <MemberEdit />
 }

@@ -1,6 +1,6 @@
 import { addDoc, collection, deleteDoc, doc, getDocs, orderBy, query, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase/client';
-import type { OrderCategory, OrderCategoryInput } from '../types/Order';
+import type { OrderCategory, OrderCategoryInput } from '../types/order';
 
 export async function getOrderCategories(): Promise<OrderCategory[]> {
     const snapshot = await getDocs(

@@ -2,19 +2,14 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { getErrorMessage } from '../lib/errors';
-import { doc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../firebase/client';
+import { auth } from '../firebase/client';
+import { createPendingUserProfile } from '../repositories/usersRepository';
+import { KELOMPOK_OPTIONS } from '../constants/kelompok';
+import { ROLE_LABELS, SELF_REGISTER_ROLES, isKelompokScoped } from '../lib/roles';
 import toast from 'react-hot-toast';
 import { Eye, EyeOff, UserPlus, Globe, ChevronDown, ArrowRight, CheckCircle2 } from 'lucide-react';
 
-const STATUS_OPTIONS = [
-    { value: 2, label: 'Pengurus Desa' },
-    { value: 3, label: 'Pengurus Kelompok' },
-    { value: 4, label: 'Pengurus Muda/i Desa' },
-    { value: 5, label: 'Pengurus Muda/i Kelompok' },
-];
-
-const KELOMPOK_OPTIONS = ['Kelompok 1', 'Kelompok 2', 'Kelompok 3', 'Kelompok 4', 'Kelompok 5'];
+const STATUS_OPTIONS = SELF_REGISTER_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }));
 
 export default function RegisterPage() {
     const [email, setEmail] = useState('');
@@ -27,13 +22,11 @@ export default function RegisterPage() {
     const [loading, setLoading] = useState(false);
     const navigate = useNavigate();
 
-    // Status yang NOT butuh pilih kelompok
-    const needsKelompok = status === 3 || status === 5;
+    const needsKelompok = status !== '' && isKelompokScoped({ status });
 
     const handleStatusChange = (val: number) => {
         setStatus(val);
-        // Reset kelompok kalau tidak diperlukan
-        if (val === 2 || val === 4) setKelompok('');
+        if (!isKelompokScoped({ status: val })) setKelompok('');
     };
 
     const handleRegister = async (e: React.FormEvent) => {
@@ -46,10 +39,10 @@ export default function RegisterPage() {
         try {
             const userCredential = await createUserWithEmailAndPassword(auth, email, password);
             const user = userCredential.user;
-            await setDoc(doc(db, 'users', user.uid), {
-                uid: user.uid, email,
-                status: Number(status), kelompok: kelompok || '',
-                isActive: false, createdAt: new Date()
+            await createPendingUserProfile(user.uid, {
+                email,
+                status: Number(status),
+                kelompok: kelompok || '',
             });
             toast.success("Registrasi berhasil! Menunggu persetujuan admin.");
             navigate('/login');
