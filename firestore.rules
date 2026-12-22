@@ -1,27 +1,51 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
+    // ------------------------------------------------------------------
+    // Identitas & peran
+    // ------------------------------------------------------------------
+    // Persetujuan admin (users/{uid}.isActive) ditegakkan DI SINI, bukan
+    // hanya di tampilan web. Akun yang baru daftar (isActive == false)
+    // tidak bisa membaca/menulis data apa pun selain profilnya sendiri,
+    // walaupun memakai Firebase SDK langsung.
+
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
     function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return get(userPath()).data;
+    }
+
+    function isActiveUser() {
+      return isAuthenticated()
+        && exists(userPath())
+        && getUserData().get('isActive', false) == true;
+    }
+
+    function hasStatus(allowed) {
+      return isActiveUser() && getUserData().status in allowed;
+    }
+
+    function isSuperAdmin() {
+      return hasStatus([0]);
     }
 
     function isSuperAdminOrAdmin() {
-      return isAuthenticated() && (getUserData().status == 0 || getUserData().status == 1);
+      return hasStatus([0, 1]);
     }
 
     function isDesaLevel() {
-      let status = getUserData().status;
-      return isAuthenticated() && (status == 0 || status == 1 || status == 2 || status == 4);
+      return hasStatus([0, 1, 2, 4]);
     }
 
     function isKelompokLevel() {
-      let status = getUserData().status;
-      return isAuthenticated() && (status == 3 || status == 5);
+      return hasStatus([3, 5]);
     }
 
     // Helper mencegah manipulasi data lintas kelompok
@@ -35,21 +59,46 @@ service cloud.firestore {
       return isDesaLevel() || (isKelompokLevel() && resource.data.kelompok == getUserData().kelompok);
     }
 
+    // ------------------------------------------------------------------
     // COLLECTION: users
+    // ------------------------------------------------------------------
     match /users/{userId} {
-      allow read: if isSuperAdminOrAdmin() || request.auth.uid == userId;
-      
-      // Cegah user menyusupkan status 0 (Super Admin) atau 1 (Admin) saat register
-      allow create: if isAuthenticated() && request.auth.uid == userId 
-                    && (!request.resource.data.keys().hasAll(['status']) 
-                        || (request.resource.data.status != 0 && request.resource.data.status != 1));
-      
-      allow update, delete: if isSuperAdminOrAdmin();
+      // Profil sendiri tetap boleh dibaca walau belum disetujui
+      // (dipakai layar "menunggu persetujuan").
+      allow read: if isSuperAdminOrAdmin()
+                  || (isAuthenticated() && request.auth.uid == userId);
+
+      // Pendaftaran: hanya untuk diri sendiri, selalu belum aktif, dan hanya
+      // status pengurus (2–5). Admin yang menyetujui & menetapkan peran.
+      allow create: if isAuthenticated()
+                    && request.auth.uid == userId
+                    && request.resource.data.keys().hasOnly(
+                         ['uid', 'email', 'status', 'kelompok', 'isActive', 'createdAt'])
+                    && request.resource.data.uid == userId
+                    && request.resource.data.isActive == false
+                    && request.resource.data.status in [2, 3, 4, 5]
+                    && request.resource.data.kelompok is string;
+
+      // Super Admin: boleh mengubah apa saja (termasuk status/peran).
+      // Admin: hanya boleh mengaktifkan/menonaktifkan akun selain Super Admin,
+      //        tanpa mengubah status/peran (sesuai halaman Admin Users).
+      // User biasa tidak bisa mengubah profilnya sendiri (status, isActive,
+      // kelompok), jadi tidak bisa menyetujui atau menaikkan dirinya.
+      allow update: if isSuperAdmin()
+                    || (hasStatus([1])
+                        && resource.data.status != 0
+                        && request.resource.data.diff(resource.data)
+                             .affectedKeys().hasOnly(['isActive']));
+
+      allow delete: if isSuperAdmin()
+                    || (hasStatus([1]) && resource.data.status != 0);
     }
-    
-    // COLLECTION: families 
+
+    // ------------------------------------------------------------------
+    // Data sensus & turunannya: hanya pengurus yang sudah disetujui
+    // ------------------------------------------------------------------
     match /families/{familyId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveUser();
       allow create: if canCreateData();
       allow update: if canUpdateData();
       allow delete: if canDeleteData();
@@ -57,26 +106,26 @@ service cloud.firestore {
 
     // COLLECTION: sensus & subcollection muda_mudi_info
     match /sensus/{sensusId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveUser();
       allow create: if canCreateData();
       allow update: if canUpdateData();
       allow delete: if canDeleteData();
 
       // Subcollection khusus informasi Muda/i (status 0, 1, 4, 5)
       match /muda_mudi_info/{infoId} {
-        allow read, write: if isAuthenticated() && (getUserData().status in [0, 1, 4, 5]);
+        allow read, write: if hasStatus([0, 1, 4, 5]);
       }
     }
 
     // COLLECTION: category_orders
     match /category_orders/{categoryId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveUser();
       allow write: if isDesaLevel();
     }
 
     // COLLECTION: orders
     match /orders/{orderId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveUser();
       allow create: if canCreateData();
       allow update: if canUpdateData();
       allow delete: if canDeleteData();
@@ -84,7 +133,7 @@ service cloud.firestore {
 
     // COLLECTION: attendance_sessions (Absensi Sesi Harian)
     match /attendance_sessions/{sessionId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveUser();
       allow create: if canCreateData();
       allow update: if canUpdateData();
       allow delete: if canDeleteData();
@@ -92,17 +141,19 @@ service cloud.firestore {
 
     // COLLECTION: attendance_logs (Legacy)
     match /attendance_logs/{logId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveUser();
       allow create: if canCreateData();
       allow update: if canUpdateData();
       allow delete: if canDeleteData();
     }
-    
+
     // COLLECTION: audit_logs (Append-only)
+    // Pencatat harus pengurus aktif dan tidak boleh mengatasnamakan orang lain.
     match /audit_logs/{document=**} {
       allow read: if isSuperAdminOrAdmin();
-      allow create: if isAuthenticated();
-      allow update, delete: if false; 
+      allow create: if isActiveUser()
+                    && request.resource.data.actor_uid == request.auth.uid;
+      allow update, delete: if false;
     }
 
     // Default Deny
