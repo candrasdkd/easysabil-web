@@ -8,7 +8,7 @@ Built with React, TypeScript, Vite, TailwindCSS, and powered by Firebase Firesto
 - **Sensus Management**: Track and manage families (`families`) and individual members (`sensus`). Supports Bulk Import via Excel with a convenient Rollback feature.
 - **Role-Based Access Control**: Access levels and data filtering based on user roles (Admin, Coordinator, Member, etc.) managed via the `users` collection.
 - **Orders & Finances**: Handle purchase orders (`orders`) and perform full CRUD operations on available order categories (`category_orders`).
-- **Attendance Logging**: Log interactive daily or monthly attendance for members (`attendance_logs`).
+- **Attendance Logging**: Record attendance per session and kelompok, with recap per date range (`attendance_sessions`).
 - **Real-Time Analytics**: View aggregated census data directly from Firebase, providing accurate totals and group metrics (replacing external dependencies like SheetDB).
 - **Premium UI & Theme**: A uniform, clean blue-themed UI with a modern split-layout design for authentication and improved user flow.
 

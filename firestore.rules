@@ -144,14 +144,6 @@ service cloud.firestore {
       allow delete: if canDeleteData();
     }
 
-    // COLLECTION: attendance_logs (Legacy)
-    match /attendance_logs/{logId} {
-      allow read: if isActiveUser();
-      allow create: if canCreateData();
-      allow update: if canUpdateData();
-      allow delete: if canDeleteData();
-    }
-
     // COLLECTION: audit_logs (Append-only)
     // Pencatat harus pengurus aktif dan tidak boleh mengatasnamakan orang lain.
     match /audit_logs/{document=**} {
