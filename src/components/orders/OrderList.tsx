@@ -280,20 +280,6 @@ const OrderList: React.FC = () => {
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    // Auto calculate actual price when payment is checked
-    // We only auto-calculate IF actualPrice is empty (or 0) AND isPayment is enabled
-    // and we use a ref to track if it was JUST enabled to avoid resetting user edits
-    const wasPaymentRef = useRef(false);
-    useEffect(() => {
-        if (dataUpload.isPayment && !wasPaymentRef.current) {
-            const total = parseInt(dataUpload.totalOrder || "0") * parseInt(dataUpload.category.price || "0");
-            if (!isNaN(total) && total > 0) {
-                setDataUpload(prev => ({ ...prev, actualPrice: String(total) }));
-            }
-        }
-        wasPaymentRef.current = dataUpload.isPayment;
-    }, [dataUpload.isPayment, dataUpload.totalOrder, dataUpload.category.price]);
-
     return (
         <div className="min-h-screen bg-slate-50 pb-20">
             <OrderHeader

@@ -40,7 +40,8 @@ export default function RegisterPage() {
             const userCredential = await createUserWithEmailAndPassword(auth, email, password);
             const user = userCredential.user;
             await createPendingUserProfile(user.uid, {
-                email,
+                // Rules mewajibkan email profil sama dengan email akun login.
+                email: user.email ?? email,
                 status: Number(status),
                 kelompok: kelompok || '',
             });

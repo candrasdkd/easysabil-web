@@ -13,7 +13,7 @@ import {
     type QueryDocumentSnapshot,
     type Timestamp,
 } from 'firebase/firestore';
-import { db } from '../firebase/client';
+import { auth, db } from '../firebase/client';
 import type { UserProfile } from '../types/auth';
 
 const AUDIT_LOGS_COLLECTION = 'audit_logs';
@@ -52,7 +52,9 @@ export const logAudit = async (
             entity_id: entityId,
             entity_name: entityName,
             actor_uid: profile.uid,
-            actor_email: profile.email,
+            // Rules mencocokkan dengan email di token login; email di profil
+            // bisa beda huruf besar/kecil dengan yang diketik saat daftar.
+            actor_email: auth.currentUser?.email ?? profile.email,
             actor_status: profile.status,
             timestamp: serverTimestamp(),
         } as Omit<AuditLogEntry, 'timestamp'> & { timestamp: ReturnType<typeof serverTimestamp> };

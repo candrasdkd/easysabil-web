@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut as firebaseSignOut, sendPasswordResetEmail,
 import { auth } from "../firebase/client";
 import { subscribeUserProfile } from "../repositories/usersRepository";
 import { clearSavedMemberFilters } from "../components/members/memberFilterStorage";
+import { resetSessionData } from "../lib/sessionReset";
 import { AuthContext } from './auth';
 import type { UserProfile } from '../types/auth';
 
@@ -12,6 +13,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const [loading, setLoading] = useState(true);
     // Track the active Firestore snapshot listener so we can cancel it properly
     const snapshotUnsubRef = useRef<(() => void) | null>(null);
+    // uid akun terakhir, untuk mendeteksi ganti akun tanpa logout lebih dulu.
+    const lastUidRef = useRef<string | null>(null);
 
     useEffect(() => {
         const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -19,6 +22,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (snapshotUnsubRef.current) {
                 snapshotUnsubRef.current();
                 snapshotUnsubRef.current = null;
+            }
+
+            const previousUid = lastUidRef.current;
+            lastUidRef.current = currentUser?.uid ?? null;
+
+            // Logout (manual, sesi habis, atau dari tab lain) atau login ke akun
+            // lain: cache data dan filter daftar anggota milik akun sebelumnya
+            // tidak boleh terbawa ke akun berikutnya.
+            if (!currentUser || (previousUid !== null && previousUid !== currentUser.uid)) {
+                resetSessionData();
+                clearSavedMemberFilters();
             }
 
             if (currentUser) {
@@ -44,9 +58,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 // ✅ Store the unsubscriber in the ref — this is the key fix!
                 snapshotUnsubRef.current = unsubscribeSnapshot;
             } else {
-                // Logout (manual, sesi habis, atau dari tab lain): filter daftar anggota
-                // milik akun sebelumnya tidak boleh terbawa ke akun berikutnya.
-                clearSavedMemberFilters();
                 setUser(null);
                 setProfile(null);
                 setLoading(false);

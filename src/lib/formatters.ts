@@ -31,7 +31,17 @@ export const formatAge = (dob: string | null | undefined): string => {
 };
 
 /**
- * Sanitizes string to prevent Excel/CSV formula injection
+ * Isi sel dari file import untuk disimpan ke database: apa adanya, tanpa tanda
+ * kutip anti-formula (itu hanya untuk file export, lihat sanitizeExcelInput).
+ * Tanda "-" sebagai pengisi sel kosong dianggap kosong.
+ */
+export const readImportCell = (val: unknown): string => {
+    const s = String(val ?? '').trim();
+    return /^[-–—]+$/.test(s) ? '' : s;
+};
+
+/**
+ * Sanitizes string to prevent Excel/CSV formula injection (untuk export saja).
  */
 export const sanitizeExcelInput = (val: unknown): string => {
     const s = String(val ?? '').trim();
