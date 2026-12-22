@@ -9,27 +9,15 @@ import {
     type MemberSortConfig,
     type MemberStatusFilter,
 } from './memberFilters';
+import { clearSavedMemberFilters, getSavedMemberFilter, saveMemberFilters } from './memberFilterStorage';
 
 const INITIAL_PAGE_SIZE = 15;
-const STORAGE_KEY = 'MEMBER_LIST_FILTERS_V1';
-
-function getSavedState<T>(key: string, defaultValue: T): T {
-    try {
-        const saved = sessionStorage.getItem(STORAGE_KEY);
-        if (!saved) return defaultValue;
-        const parsed = JSON.parse(saved);
-        return parsed[key] !== undefined ? parsed[key] : defaultValue;
-    } catch {
-        return defaultValue;
-    }
-}
-
 /**
  * State filter, urutan, dan paginasi daftar anggota (disimpan di sessionStorage),
  * beserta daftar keluarga yang dipakai filter Kelompok dan Kepala Keluarga.
  */
 export function useMemberFilters(members: Member[], profile: UserProfile | null) {
-    const [searchText, setSearchText] = useState(() => getSavedState('searchText', ''));
+    const [searchText, setSearchText] = useState(() => getSavedMemberFilter('searchText', ''));
     const [debouncedSearchText, setDebouncedSearchText] = useState(searchText);
 
     useEffect(() => {
@@ -38,27 +26,27 @@ export function useMemberFilters(members: Member[], profile: UserProfile | null)
         }, 250);
         return () => clearTimeout(timer);
     }, [searchText]);
-    const [currentPage, setCurrentPage] = useState(() => getSavedState('currentPage', 1));
-    const [pageSize, setPageSize] = useState(() => getSavedState('pageSize', INITIAL_PAGE_SIZE));
+    const [currentPage, setCurrentPage] = useState(() => getSavedMemberFilter('currentPage', 1));
+    const [pageSize, setPageSize] = useState(() => getSavedMemberFilter('pageSize', INITIAL_PAGE_SIZE));
 
     // Filters
-    const [selectedGender, setSelectedGender] = useState<string[]>(() => getSavedState('selectedGender', []));
-    const [selectedLevel, setSelectedLevel] = useState<string[]>(() => getSavedState('selectedLevel', []));
-    const [selectedMarriageStatus, setSelectedMarriageStatus] = useState<string[]>(() => getSavedState('selectedMarriageStatus', []));
-    const [memberStatus, setMemberStatus] = useState<MemberStatusFilter>(() => getSavedState('memberStatus', 'Aktif'));
+    const [selectedGender, setSelectedGender] = useState<string[]>(() => getSavedMemberFilter('selectedGender', []));
+    const [selectedLevel, setSelectedLevel] = useState<string[]>(() => getSavedMemberFilter('selectedLevel', []));
+    const [selectedMarriageStatus, setSelectedMarriageStatus] = useState<string[]>(() => getSavedMemberFilter('selectedMarriageStatus', []));
+    const [memberStatus, setMemberStatus] = useState<MemberStatusFilter>(() => getSavedMemberFilter('memberStatus', 'Aktif'));
 
     // Family Filter
-    const [selectedFamily, setSelectedFamily] = useState<string>(() => getSavedState('selectedFamily', ''));
-    const [familySearchKeyword, setFamilySearchKeyword] = useState(() => getSavedState('familySearchKeyword', ''));
+    const [selectedFamily, setSelectedFamily] = useState<string>(() => getSavedMemberFilter('selectedFamily', ''));
+    const [familySearchKeyword, setFamilySearchKeyword] = useState(() => getSavedMemberFilter('familySearchKeyword', ''));
 
     // Kelompok Filter
-    const [selectedKelompok, setSelectedKelompok] = useState<string>(() => getSavedState('selectedKelompok', ''));
+    const [selectedKelompok, setSelectedKelompok] = useState<string>(() => getSavedMemberFilter('selectedKelompok', ''));
 
     // Educate Filter
-    const [educateFilter, setEducateFilter] = useState<EducateFilter>(() => getSavedState('educateFilter', 'Semua'));
+    const [educateFilter, setEducateFilter] = useState<EducateFilter>(() => getSavedMemberFilter('educateFilter', 'Semua'));
 
     // Duafa Filter
-    const [duafaFilter, setDuafaFilter] = useState<DuafaFilter>(() => getSavedState('duafaFilter', 'Semua'));
+    const [duafaFilter, setDuafaFilter] = useState<DuafaFilter>(() => getSavedMemberFilter('duafaFilter', 'Semua'));
 
     // Data State: families dari store (ter-cache, tidak re-fetch tiap navigasi)
     const { families: familiesFromStore, fetchFamilies } = useFamiliesStore();
@@ -87,7 +75,7 @@ export function useMemberFilters(members: Member[], profile: UserProfile | null)
             educateFilter,
             duafaFilter
         };
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(filtersToSave));
+        saveMemberFilters(filtersToSave);
     }, [searchText, currentPage, pageSize, selectedGender, selectedLevel, selectedMarriageStatus, memberStatus, selectedFamily, familySearchKeyword, selectedKelompok, educateFilter, duafaFilter]);
 
     // Filter Logic
@@ -138,7 +126,7 @@ export function useMemberFilters(members: Member[], profile: UserProfile | null)
         setDuafaFilter('Semua');
         setSearchText('');
         setCurrentPage(1);
-        sessionStorage.removeItem(STORAGE_KEY);
+        clearSavedMemberFilters();
     };
 
     const handleSort = (key: keyof Member) => {

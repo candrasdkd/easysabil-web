@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { onAuthStateChanged, signOut as firebaseSignOut, sendPasswordResetEmail, type User } from 'firebase/auth';
 import { auth } from "../firebase/client";
 import { subscribeUserProfile } from "../repositories/usersRepository";
+import { clearSavedMemberFilters } from "../components/members/memberFilterStorage";
 import { AuthContext } from './auth';
 import type { UserProfile } from '../types/auth';
 
@@ -43,6 +44,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 // ✅ Store the unsubscriber in the ref — this is the key fix!
                 snapshotUnsubRef.current = unsubscribeSnapshot;
             } else {
+                // Logout (manual, sesi habis, atau dari tab lain): filter daftar anggota
+                // milik akun sebelumnya tidak boleh terbawa ke akun berikutnya.
+                clearSavedMemberFilters();
                 setUser(null);
                 setProfile(null);
                 setLoading(false);

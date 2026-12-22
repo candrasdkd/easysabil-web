@@ -143,7 +143,9 @@ export default function MemberEdit() {
                 occupation_status: occupationStatus,
                 sambung_ngaji_status: sambungNgajiStatus
             });
-            setOriginalData(data);
+            // Nilai Muda/i yang tampil di form (dari subcollection atau salinan lama)
+            // ikut disimpan, supaya audit log hanya mencatat yang benar-benar berubah.
+            setOriginalData({ ...data, occupation_status: occupationStatus, sambung_ngaji_status: sambungNgajiStatus });
 
             if (data.family_name) {
                 setFamilySearch(data.family_name);
@@ -298,9 +300,12 @@ export default function MemberEdit() {
                 });
             }
 
-            if (canManageMudaMudiInfo(profile) && isMudaMudiLevel(formValues.level)) {
-                changes['occupation_status'] = { old: originalData?.occupation_status, new: formValues.occupation_status };
-                changes['sambung_ngaji_status'] = { old: originalData?.sambung_ngaji_status, new: formValues.sambung_ngaji_status };
+            if (canEditMudaMudi) {
+                (['occupation_status', 'sambung_ngaji_status'] as const).forEach((key) => {
+                    const oldVal = (originalData?.[key] as string | undefined) || '';
+                    const newVal = formValues[key] || '';
+                    if (oldVal !== newVal) changes[key] = { old: oldVal, new: newVal };
+                });
             }
 
             await logAudit('UPDATE', 'MEMBER', id as string, formValues.name, profile, changes, `Mengubah data anggota: ${formValues.name}`);
