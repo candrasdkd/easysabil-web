@@ -208,7 +208,19 @@ const OrderFormModal: React.FC<OrderFormModalProps> = ({
                                 Belum Bayar
                             </button>
                             <button
-                                onClick={() => setDataUpload({ ...dataUpload, isPayment: true })}
+                                onClick={() => {
+                                    if (dataUpload.isPayment) return;
+                                    // Uang diterima diisi otomatis hanya saat user sendiri
+                                    // mengubah ke "Sudah Lunas". Membuka pesanan yang sudah
+                                    // lunas tidak boleh menimpa nominal yang tersimpan
+                                    // (mis. pembayaran kurang/lebih).
+                                    const total = parseInt(dataUpload.totalOrder || "0", 10) * parseInt(dataUpload.category.price || "0", 10);
+                                    setDataUpload({
+                                        ...dataUpload,
+                                        isPayment: true,
+                                        ...(Number.isFinite(total) && total > 0 ? { actualPrice: String(total) } : {}),
+                                    });
+                                }}
                                 className={`flex-1 py-3 px-4 rounded-xl font-bold transition-all ${dataUpload.isPayment ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400'}`}
                             >
                                 Sudah Lunas

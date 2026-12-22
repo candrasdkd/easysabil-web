@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
+import ErrorBoundary from './components/common/ErrorBoundary';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import Sidebar from './components/layout/Sidebar';
 import { readBooleanPreference, writePreference } from './lib/storage';
@@ -66,6 +67,9 @@ export default function AppRoutes() {
             >
                 {!isAuthPage && <div className="h-14 md:hidden" />}
 
+                {/* Error di satu halaman tidak menjatuhkan seluruh aplikasi; sidebar
+                    tetap bisa dipakai, dan error hilang saat pindah halaman. */}
+                <ErrorBoundary resetKey={location.pathname}>
                 <Suspense fallback={<RouteLoading />}>
                     <Routes>
                         <Route path="/login" element={<LoginPage />} />
@@ -84,10 +88,11 @@ export default function AppRoutes() {
                         <Route path="/members/:id" element={<ProtectedPage><MemberDetailPage /></ProtectedPage>} />
                         <Route path="/category-orders" element={<ProtectedRoute ordersOnly><CategoryOrdersPage /></ProtectedRoute>} />
                         <Route path="/category-orders/list" element={<ProtectedRoute ordersOnly><OrdersPage /></ProtectedRoute>} />
-                        <Route path="/rekap" element={<ProtectedPage><CensusSummaryPage /></ProtectedPage>} />
+                        <Route path="/rekap" element={<AdminPage><CensusSummaryPage /></AdminPage>} />
                         <Route path="/attendance" element={<ProtectedRoute attendanceOnly><AttendancePage /></ProtectedRoute>} />
                     </Routes>
                 </Suspense>
+                </ErrorBoundary>
             </main>
         </div>
     );

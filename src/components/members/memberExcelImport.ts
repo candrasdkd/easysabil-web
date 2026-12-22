@@ -1,6 +1,20 @@
 import { saveAs } from 'file-saver';
-import { DEFAULT_MEMBER_ORDER } from '../../constants/member';
-import { buildMemberMatchKey, formatAge, parseExcelDate, sanitizeExcelInput } from '../../lib/formatters';
+import { getKelompokSlug } from '../../constants/kelompok';
+import {
+    DEFAULT_MEMBER_ORDER,
+    GENDER,
+    GENDER_OPTIONS,
+    LEVEL_OPTIONS,
+    MARRIAGE_STATUS,
+    MARRIAGE_STATUS_OPTIONS,
+} from '../../constants/member';
+import {
+    buildMemberMatchKey,
+    formatAge,
+    parseExcelDate,
+    readImportCell,
+    sanitizeExcelInput,
+} from '../../lib/formatters';
 import type { Family, Member } from '../../types/member';
 import type { ExcelRow } from './memberExcelExport';
 
@@ -25,6 +39,10 @@ export type MemberImportParseResult = {
     records: MemberImportRecord[];
     unknownFamilies: Set<string>;
     invalidDateRows: string[];
+    /** Isian Jenis Kelamin/Jenjang/Status Nikah yang tidak dikenali. */
+    invalidValueRows: string[];
+    /** Nama keluarga yang cocok dengan lebih dari satu keluarga. */
+    ambiguousFamilyRows: string[];
     missingKelompokRows: string[];
     duplicateRows: string[];
 };
@@ -45,6 +63,41 @@ function findHeaderRowIndex(rows: ExcelRow[], headerLabel: string): number {
     return -1;
 }
 
+/** Huruf kecil tanpa spasi, tanda hubung, titik, dan keterangan dalam kurung. */
+const normalizeChoice = (value: string): string =>
+    value.replace(/\(.*?\)/g, '').toLowerCase().replace(/[\s\-_.]/g, '');
+
+const GENDER_ALIASES: Record<string, string> = {
+    l: GENDER.MALE,
+    lk: GENDER.MALE,
+    pria: GENDER.MALE,
+    p: GENDER.FEMALE,
+    pr: GENDER.FEMALE,
+    wanita: GENDER.FEMALE,
+};
+
+const MARRIAGE_STATUS_ALIASES: Record<string, string> = {
+    belumnikah: MARRIAGE_STATUS.SINGLE,
+    belumkawin: MARRIAGE_STATUS.SINGLE,
+    nikah: MARRIAGE_STATUS.MARRIED,
+    sudahmenikah: MARRIAGE_STATUS.MARRIED,
+    sudahnikah: MARRIAGE_STATUS.MARRIED,
+    kawin: MARRIAGE_STATUS.MARRIED,
+};
+
+const LEVEL_VALUES = LEVEL_OPTIONS.map((option) => option.value);
+
+/**
+ * Mencocokkan isian sel dengan pilihan yang dipakai form, supaya data import
+ * tetap terhitung di filter dan statistik. `''` untuk sel kosong, `null` untuk
+ * isian yang tidak dikenali.
+ */
+function matchChoice(value: string, options: readonly string[], aliases: Record<string, string> = {}): string | null {
+    if (!value) return '';
+    const key = normalizeChoice(value);
+    return options.find((option) => normalizeChoice(option) === key) ?? aliases[key] ?? null;
+}
+
 function createColumnIndexLookup(headerRow: ExcelRow) {
     const headers = headerRow.map((value) => String(value ?? ''));
     return (name: string) => headers.findIndex(h => typeof h === 'string' && h.includes(name));
@@ -52,21 +105,24 @@ function createColumnIndexLookup(headerRow: ExcelRow) {
 
 export async function downloadMemberImportTemplate(): Promise<void> {
     const XLSX = await import('xlsx');
+    // Kolom Kelompok dipakai untuk membedakan keluarga bernama sama di
+    // kelompok yang berbeda.
     const headers = [
-        'Nama Keluarga', 'Nama Asli', 'Nama Panggilan', 'Jenis Kelamin',
+        'Nama Keluarga', 'Kelompok', 'Nama Asli', 'Nama Panggilan', 'Jenis Kelamin',
         'Tgl Lahir (YYYY-MM-DD)', 'Jenjang', 'Status Nikah', 'Status Aktif', 'No Urut'
     ];
 
     const sampleData = [
-        ['KELUARGA BUDI', 'Budi Santoso', 'Budi', 'Laki - Laki', '1980-05-15', 'Dewasa', 'Menikah', 'Aktif', 1],
-        ['KELUARGA BUDI', 'Siti Aminah', 'Siti', 'Perempuan', '1985-08-20', 'Dewasa', 'Menikah', 'Aktif', 2],
-        ['KELUARGA BUDI', 'Joko Anwar', 'Joko', 'Laki - Laki', '2010-02-10', 'Remaja', 'Belum Menikah', 'Aktif', 3]
+        ['KELUARGA BUDI', 'Kelompok 1', 'Budi Santoso', 'Budi', 'Laki - Laki', '1980-05-15', 'Dewasa', 'Menikah', 'Aktif', 1],
+        ['KELUARGA BUDI', 'Kelompok 1', 'Siti Aminah', 'Siti', 'Perempuan', '1985-08-20', 'Dewasa', 'Menikah', 'Aktif', 2],
+        ['KELUARGA BUDI', 'Kelompok 1', 'Joko Anwar', 'Joko', 'Laki - Laki', '2010-02-10', 'Remaja', 'Belum Menikah', 'Aktif', 3]
     ];
 
     const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleData]);
 
     ws['!cols'] = [
         { wch: 25 }, // Nama Keluarga
+        { wch: 14 }, // Kelompok
         { wch: 30 }, // Nama Asli
         { wch: 20 }, // Nama Panggilan
         { wch: 15 }, // Jenis Kelamin
@@ -133,6 +189,8 @@ export function parseMemberImportRows(
     const recordsToImport: MemberImportRecord[] = [];
     const unknownFamilies = new Set<string>();
     const invalidDateRows: string[] = [];
+    const invalidValueRows: string[] = [];
+    const ambiguousFamilyRows: string[] = [];
     const missingKelompokRows: string[] = [];
     const duplicateRows: string[] = [];
     const existingMemberKeys = new Set(
@@ -144,16 +202,46 @@ export function parseMemberImportRows(
         if (!row || row.length === 0 || !row[colName]) continue;
         const excelRowNumber = String(i + 1);
 
-        const familyName = row[colFamily]?.toString().trim() || '';
-        const rowKelompok = colKelompok !== -1 ? sanitizeExcelInput(row[colKelompok]) : '';
-        const familyObj = familyName
-            ? families.find(f =>
-                f.name.toLowerCase() === familyName.toLowerCase()
-                && (!rowKelompok || f.kelompok === rowKelompok))
-            : undefined;
+        const memberName = readImportCell(row[colName]);
+        if (!memberName) continue;
 
+        const familyName = readImportCell(row[colFamily]);
+        const rowKelompok = colKelompok !== -1 ? readImportCell(row[colKelompok]) : '';
+        // Nama keluarga bisa sama di kelompok berbeda: kalau kolom Kelompok
+        // diisi, keluarga dicari di kelompok itu saja; kalau masih lebih dari
+        // satu yang cocok, baris ditolak daripada masuk ke keluarga yang salah.
+        const familyCandidates = familyName
+            ? families.filter(f =>
+                f.name.trim().toLowerCase() === familyName.toLowerCase()
+                && (!rowKelompok || getKelompokSlug(f.kelompok || '') === getKelompokSlug(rowKelompok)))
+            : [];
+
+        if (familyCandidates.length > 1) {
+            ambiguousFamilyRows.push(`${excelRowNumber} (${familyName})`);
+            continue;
+        }
+
+        const familyObj = familyCandidates[0];
         if (!familyObj) {
-            unknownFamilies.add(familyName || '(Kosong)');
+            unknownFamilies.add(familyName
+                ? (rowKelompok ? `${familyName} (${rowKelompok})` : familyName)
+                : '(Kosong)');
+        }
+
+        const genderValue = readImportCell(row[colGender]);
+        const levelValue = readImportCell(row[colLevel]);
+        const marriageValue = readImportCell(row[colMarriage]);
+        const gender = matchChoice(genderValue, GENDER_OPTIONS, GENDER_ALIASES);
+        const level = matchChoice(levelValue, LEVEL_VALUES);
+        const marriageStatus = matchChoice(marriageValue, MARRIAGE_STATUS_OPTIONS, MARRIAGE_STATUS_ALIASES);
+        const invalidFields = [
+            gender === null ? `Jenis Kelamin "${genderValue}"` : '',
+            level === null ? `Jenjang "${levelValue}"` : '',
+            marriageStatus === null ? `Status Nikah "${marriageValue}"` : '',
+        ].filter(Boolean);
+        if (invalidFields.length > 0) {
+            invalidValueRows.push(`Baris ${excelRowNumber}: ${invalidFields.join(', ')}`);
+            continue;
         }
 
         // Sel kosong disimpan kosong (bukan tanggal hari ini); format
@@ -171,8 +259,7 @@ export function parseMemberImportRows(
             missingKelompokRows.push(excelRowNumber);
         }
 
-        const memberName = sanitizeExcelInput(row[colName]);
-        const resolvedFamilyName = familyObj ? familyObj.name : sanitizeExcelInput(familyName);
+        const resolvedFamilyName = familyObj ? familyObj.name : familyName;
         const matchKey = buildMemberMatchKey(memberName, resolvedFamilyName, dobStr);
         if (existingMemberKeys.has(matchKey)) {
             duplicateRows.push(`${excelRowNumber} (${memberName})`);
@@ -185,12 +272,12 @@ export function parseMemberImportRows(
 
         recordsToImport.push({
             name: memberName,
-            alias: sanitizeExcelInput(row[colAlias]) || memberName,
+            alias: readImportCell(row[colAlias]) || memberName,
             kelompok: finalKelompok,
             date_of_birth: dobStr,
-            gender: sanitizeExcelInput(row[colGender]),
-            level: sanitizeExcelInput(row[colLevel]),
-            marriage_status: sanitizeExcelInput(row[colMarriage]),
+            gender: gender ?? '',
+            level: level ?? '',
+            marriage_status: marriageStatus ?? '',
             family_id: familyObj ? familyObj.id : null,
             family_name: resolvedFamilyName,
             is_active: isActive,
@@ -201,16 +288,40 @@ export function parseMemberImportRows(
         });
     }
 
-    return { records: recordsToImport, unknownFamilies, invalidDateRows, missingKelompokRows, duplicateRows };
+    return {
+        records: recordsToImport,
+        unknownFamilies,
+        invalidDateRows,
+        invalidValueRows,
+        ambiguousFamilyRows,
+        missingKelompokRows,
+        duplicateRows,
+    };
 }
 
 /** Pesan error pertama yang membuat import dibatalkan, atau `null` bila data siap diimport. */
 export function getMemberImportError(
-    { records, unknownFamilies, invalidDateRows, missingKelompokRows, duplicateRows }: MemberImportParseResult,
+    {
+        records,
+        unknownFamilies,
+        invalidDateRows,
+        invalidValueRows,
+        ambiguousFamilyRows,
+        missingKelompokRows,
+        duplicateRows,
+    }: MemberImportParseResult,
     familyCount: number,
 ): string | null {
     if (invalidDateRows.length > 0) {
         return `Format Tgl Lahir tidak dikenali di baris: ${invalidDateRows.join(', ')}. Gunakan YYYY-MM-DD atau DD/MM/YYYY.`;
+    }
+
+    if (invalidValueRows.length > 0) {
+        return `Isian berikut tidak dikenali:\n${invalidValueRows.join('\n')}\n\nGunakan pilihan yang sama dengan form:\n- Jenis Kelamin: ${GENDER_OPTIONS.join(' / ')}\n- Jenjang: ${LEVEL_VALUES.join(', ')}\n- Status Nikah: ${MARRIAGE_STATUS_OPTIONS.join(', ')}`;
+    }
+
+    if (ambiguousFamilyRows.length > 0) {
+        return `Nama keluarga di baris berikut ada di lebih dari satu kelompok:\n${ambiguousFamilyRows.join(', ')}\n\nIsi kolom Kelompok (mis. "Kelompok 1") di baris tersebut supaya keluarganya jelas. Template terbaru sudah punya kolom ini.`;
     }
 
     if (missingKelompokRows.length > 0) {
@@ -265,11 +376,11 @@ export function parseRollbackMatchKeys(jsonData: ExcelRow[]): Set<string> {
         if (!row || row.length === 0 || !row[colName]) continue;
         const dob = parseExcelDate(row[colDob]);
         if (dob === null) continue;
-        keysToDelete.add(buildMemberMatchKey(
-            sanitizeExcelInput(row[colName]),
-            row[colFamily]?.toString() ?? '',
-            dob,
-        ));
+        const familyName = row[colFamily]?.toString() ?? '';
+        keysToDelete.add(buildMemberMatchKey(readImportCell(row[colName]), familyName, dob));
+        // Import versi lama menyimpan nama yang diawali = + - @ dengan tanda
+        // kutip di depan; tetap dicocokkan supaya bisa di-rollback.
+        keysToDelete.add(buildMemberMatchKey(sanitizeExcelInput(row[colName]), familyName, dob));
     }
 
     return keysToDelete;

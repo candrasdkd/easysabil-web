@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { CACHE_TTL, isCacheFresh } from '../lib/cache';
 import { getErrorMessage } from '../lib/errors';
+import { onSessionReset } from '../lib/sessionReset';
 import {
     getOrderDropdowns,
     getOrders,
@@ -37,18 +38,24 @@ interface OrdersState {
         paymentMethod?: string,
     ) => Promise<MutationResult>;
     invalidate: () => void;
+    /** Kosongkan semua data (dipakai saat logout / ganti akun). */
+    reset: () => void;
 }
 
 let activeOrdersRequest = 0;
 
-export const useOrdersStore = create<OrdersState>((set, get) => ({
-    orders: [],
+const INITIAL_ORDERS_STATE = {
+    orders: [] as DataOrder[],
     loading: false,
     uploading: false,
     isInitialized: false,
     lastFetchedAt: null,
     lastFilterKey: null,
     error: null,
+};
+
+export const useOrdersStore = create<OrdersState>((set, get) => ({
+    ...INITIAL_ORDERS_STATE,
 
     fetchOrders: async (categoryFilterId) => {
         const filterKey = categoryFilterId || 'all';
@@ -59,7 +66,13 @@ export const useOrdersStore = create<OrdersState>((set, get) => ({
         if (cacheIsFresh || (loading && lastFilterKey === filterKey)) return;
 
         const requestId = ++activeOrdersRequest;
-        set({ loading: true, lastFilterKey: filterKey, error: null });
+        if (lastFilterKey === filterKey) {
+            set({ loading: true, error: null });
+        } else {
+            // Filter kategori lain: pesanan kategori sebelumnya jangan tampil
+            // sebagai hasilnya, dan jangan dianggap segar kalau fetch gagal.
+            set({ orders: [], isInitialized: false, lastFetchedAt: null, loading: true, lastFilterKey: filterKey, error: null });
+        }
         try {
             const orders = await getOrders(categoryFilterId);
             if (requestId !== activeOrdersRequest) return;
@@ -118,6 +131,11 @@ export const useOrdersStore = create<OrdersState>((set, get) => ({
         activeOrdersRequest += 1;
         set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
+
+    reset: () => {
+        activeOrdersRequest += 1;
+        set(INITIAL_ORDERS_STATE);
+    },
 }));
 
 interface DropdownsState {
@@ -129,17 +147,22 @@ interface DropdownsState {
     error: string | null;
     fetchDropdowns: () => Promise<void>;
     invalidate: () => void;
+    reset: () => void;
 }
 
 let activeDropdownsRequest = 0;
 
-export const useOrderDropdownsStore = create<DropdownsState>((set, get) => ({
-    dataDropdownSensus: [],
-    dataDropdownCategory: [],
+const INITIAL_DROPDOWNS_STATE = {
+    dataDropdownSensus: [] as DataDropdown[],
+    dataDropdownCategory: [] as DataDropdown[],
     loading: false,
     isInitialized: false,
     lastFetchedAt: null,
     error: null,
+};
+
+export const useOrderDropdownsStore = create<DropdownsState>((set, get) => ({
+    ...INITIAL_DROPDOWNS_STATE,
 
     fetchDropdowns: async () => {
         const { loading, lastFetchedAt } = get();
@@ -167,4 +190,14 @@ export const useOrderDropdownsStore = create<DropdownsState>((set, get) => ({
         activeDropdownsRequest += 1;
         set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
+
+    reset: () => {
+        activeDropdownsRequest += 1;
+        set(INITIAL_DROPDOWNS_STATE);
+    },
 }));
+
+onSessionReset(() => {
+    useOrdersStore.getState().reset();
+    useOrderDropdownsStore.getState().reset();
+});

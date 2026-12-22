@@ -82,6 +82,9 @@ service cloud.firestore {
                     && request.resource.data.keys().hasOnly(
                          ['uid', 'email', 'status', 'kelompok', 'isActive', 'createdAt'])
                     && request.resource.data.uid == userId
+                    // Email yang dilihat admin saat menyetujui harus email akun
+                    // yang login, bukan isian bebas.
+                    && request.resource.data.email == request.auth.token.email
                     && request.resource.data.isActive == false
                     && request.resource.data.status in [2, 3, 4, 5]
                     && request.resource.data.kelompok is string;
@@ -118,9 +121,14 @@ service cloud.firestore {
       allow update: if canUpdateData();
       allow delete: if canDeleteData();
 
-      // Subcollection khusus informasi Muda/i (status 0, 1, 4, 5)
+      // Subcollection khusus informasi Muda/i (status 0, 1, 4, 5).
+      // Pengurus Muda/i Kelompok (5) hanya untuk anggota di kelompoknya sendiri.
+      // Harus sama dengan canManageMudaMudiInfo() di src/lib/roles.ts.
       match /muda_mudi_info/{infoId} {
-        allow read, write: if hasStatus([0, 1, 4, 5]);
+        allow read, write: if hasStatus([0, 1, 4])
+                           || (hasStatus([5])
+                               && get(/databases/$(database)/documents/sensus/$(sensusId)).data.get('kelompok', '')
+                                    == getUserData().get('kelompok', ''));
       }
     }
 
@@ -145,11 +153,20 @@ service cloud.firestore {
     }
 
     // COLLECTION: audit_logs (Append-only)
-    // Pencatat harus pengurus aktif dan tidak boleh mengatasnamakan orang lain.
-    match /audit_logs/{document=**} {
+    // Pencatat harus pengurus aktif dan tidak boleh mengatasnamakan orang lain:
+    // uid, email, dan status pencatat serta waktunya diambil dari server.
+    // Field harus sama dengan logAudit() di src/repositories/auditLogsRepository.ts.
+    match /audit_logs/{logId} {
       allow read: if isSuperAdminOrAdmin();
       allow create: if isActiveUser()
-                    && request.resource.data.actor_uid == request.auth.uid;
+                    && request.resource.data.keys().hasOnly([
+                         'action', 'entity', 'entity_id', 'entity_name',
+                         'actor_uid', 'actor_email', 'actor_status',
+                         'timestamp', 'changes', 'details'])
+                    && request.resource.data.actor_uid == request.auth.uid
+                    && request.resource.data.actor_email == request.auth.token.email
+                    && request.resource.data.actor_status == getUserData().status
+                    && request.resource.data.timestamp == request.time;
       allow update, delete: if false;
     }
 

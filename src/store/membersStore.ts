@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { CACHE_TTL, isCacheFresh } from '../lib/cache';
 import { getErrorMessage } from '../lib/errors';
+import { onSessionReset } from '../lib/sessionReset';
 import {
     getActiveMembers,
     getMembersByRole,
@@ -19,16 +20,22 @@ interface AllMembersState extends FetchState {
     members: Member[];
     fetchMembers: () => Promise<void>;
     invalidate: () => void;
+    /** Kosongkan semua data (dipakai saat logout / ganti akun). */
+    reset: () => void;
 }
 
 let activeMembersRequest = 0;
 
-export const useMembersStore = create<AllMembersState>((set, get) => ({
-    members: [],
+const INITIAL_FETCH_STATE: FetchState = {
     loading: false,
     isInitialized: false,
     lastFetchedAt: null,
     error: null,
+};
+
+export const useMembersStore = create<AllMembersState>((set, get) => ({
+    members: [],
+    ...INITIAL_FETCH_STATE,
 
     fetchMembers: async () => {
         const { loading, lastFetchedAt } = get();
@@ -55,6 +62,11 @@ export const useMembersStore = create<AllMembersState>((set, get) => ({
         activeMembersRequest += 1;
         set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
+
+    reset: () => {
+        activeMembersRequest += 1;
+        set({ members: [], ...INITIAL_FETCH_STATE });
+    },
 }));
 
 interface RoleMembersState extends FetchState {
@@ -62,17 +74,15 @@ interface RoleMembersState extends FetchState {
     lastProfileKey: string | null;
     fetchByRole: (profile: RoleProfile) => Promise<void>;
     invalidate: () => void;
+    reset: () => void;
 }
 
 let activeRoleMembersRequest = 0;
 
 export const useRoleMembersStore = create<RoleMembersState>((set, get) => ({
     members: [],
-    loading: false,
-    isInitialized: false,
-    lastFetchedAt: null,
+    ...INITIAL_FETCH_STATE,
     lastProfileKey: null,
-    error: null,
 
     fetchByRole: async (profile) => {
         const profileKey = `${profile.status}:${profile.kelompok ?? ''}`;
@@ -83,7 +93,13 @@ export const useRoleMembersStore = create<RoleMembersState>((set, get) => ({
         if (cacheIsFresh || (loading && lastProfileKey === profileKey)) return;
 
         const requestId = ++activeRoleMembersRequest;
-        set({ loading: true, lastProfileKey: profileKey, error: null });
+        if (lastProfileKey === profileKey) {
+            set({ loading: true, error: null });
+        } else {
+            // Peran/kelompok lain: data lama bukan miliknya, jangan ditampilkan
+            // sambil menunggu, dan jangan dianggap segar kalau fetch gagal.
+            set({ ...INITIAL_FETCH_STATE, members: [], loading: true, lastProfileKey: profileKey });
+        }
         try {
             const members = await getMembersByRole(profile);
             if (requestId !== activeRoleMembersRequest) return;
@@ -103,4 +119,14 @@ export const useRoleMembersStore = create<RoleMembersState>((set, get) => ({
         activeRoleMembersRequest += 1;
         set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
+
+    reset: () => {
+        activeRoleMembersRequest += 1;
+        set({ members: [], ...INITIAL_FETCH_STATE, lastProfileKey: null });
+    },
 }));
+
+onSessionReset(() => {
+    useMembersStore.getState().reset();
+    useRoleMembersStore.getState().reset();
+});

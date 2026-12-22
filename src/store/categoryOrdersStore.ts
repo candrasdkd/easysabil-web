@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { CACHE_TTL, isCacheFresh } from '../lib/cache';
 import { getErrorMessage } from '../lib/errors';
+import { onSessionReset } from '../lib/sessionReset';
 import {
     getOrderCategories,
     removeOrderCategory,
@@ -25,16 +26,22 @@ interface CategoryOrdersState {
     saveCategory: (data: OrderCategoryInput, id?: string) => Promise<MutationResult>;
     deleteCategory: (id: string) => Promise<MutationResult>;
     invalidate: () => void;
+    /** Kosongkan semua data (dipakai saat logout / ganti akun). */
+    reset: () => void;
 }
 
 let activeCategoriesRequest = 0;
 
-export const useCategoryOrdersStore = create<CategoryOrdersState>((set, get) => ({
-    categories: [],
+const INITIAL_STATE = {
+    categories: [] as OrderCategory[],
     loading: false,
     isInitialized: false,
     lastFetchedAt: null,
     error: null,
+};
+
+export const useCategoryOrdersStore = create<CategoryOrdersState>((set, get) => ({
+    ...INITIAL_STATE,
 
     fetchCategories: async () => {
         const { loading, lastFetchedAt } = get();
@@ -84,4 +91,11 @@ export const useCategoryOrdersStore = create<CategoryOrdersState>((set, get) => 
         activeCategoriesRequest += 1;
         set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
+
+    reset: () => {
+        activeCategoriesRequest += 1;
+        set(INITIAL_STATE);
+    },
 }));
+
+onSessionReset(() => useCategoryOrdersStore.getState().reset());

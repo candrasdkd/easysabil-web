@@ -12,6 +12,7 @@ import {
     setDoc,
     updateDoc,
     where,
+    writeBatch,
     type DocumentData,
     type QueryDocumentSnapshot,
 } from 'firebase/firestore';
@@ -158,18 +159,33 @@ export async function createMember(data: DocumentData): Promise<string> {
     return created.id;
 }
 
+export function updateMember(memberId: string, data: DocumentData): Promise<void> {
+    return updateDoc(memberRef(memberId), data);
+}
+
 /**
- * Mengubah dokumen anggota. `removeLegacyMudaMudiFields` menghapus salinan
- * lama info Muda/i di dokumen utama setelah datanya tersimpan di subcollection.
+ * Mengubah dokumen anggota sekaligus info Muda/i-nya dalam satu batch: kalau
+ * salah satu ditolak rules, keduanya batal (tidak ada info Muda/i yang
+ * berubah tanpa tercatat). Salinan lama info Muda/i di dokumen utama dihapus.
  */
-export function updateMember(
+export function updateMemberWithMudaMudiInfo(
     memberId: string,
     data: DocumentData,
-    { removeLegacyMudaMudiFields = false }: { removeLegacyMudaMudiFields?: boolean } = {},
+    info: MudaMudiInfoInput,
+    actorUid: string,
 ): Promise<void> {
-    return updateDoc(memberRef(memberId), removeLegacyMudaMudiFields
-        ? { ...data, occupation_status: deleteField(), sambung_ngaji_status: deleteField() }
-        : data);
+    const batch = writeBatch(db);
+    batch.update(memberRef(memberId), {
+        ...data,
+        occupation_status: deleteField(),
+        sambung_ngaji_status: deleteField(),
+    });
+    batch.set(mudaMudiInfoRef(memberId), {
+        ...info,
+        updated_at: serverTimestamp(),
+        updated_by: actorUid,
+    }, { merge: true });
+    return batch.commit();
 }
 
 export function deleteMember(memberId: string): Promise<void> {

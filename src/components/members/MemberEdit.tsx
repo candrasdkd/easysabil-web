@@ -30,7 +30,7 @@ import { logAudit } from '../../repositories/auditLogsRepository';
 import {
     getMemberDocument,
     getMudaMudiInfo,
-    saveMudaMudiInfo,
+    updateMemberWithMudaMudiInfo,
     updateMember,
 } from '../../repositories/membersRepository';
 import { useMembersStore, useRoleMembersStore } from '../../store/membersStore';
@@ -91,6 +91,9 @@ export default function MemberEdit() {
 
     const [formValues, setFormValues] = useState(INITIAL_FORM_VALUES);
     const [originalData, setOriginalData] = useState<Record<string, unknown> | null>(null);
+    // Info Muda/i gagal dimuat: field-nya dikunci dan tidak ikut disimpan,
+    // supaya nilai yang tersimpan tidak tertimpa kosong.
+    const [mudaMudiLoadFailed, setMudaMudiLoadFailed] = useState(false);
 
     const filteredKeluarga = keluargaOptions.filter(k =>
         k.name.toLowerCase().includes(familySearch.toLowerCase())
@@ -109,8 +112,11 @@ export default function MemberEdit() {
 
             let occupationStatus = '';
             let sambungNgajiStatus = '';
+            let mudaMudiFailed = false;
 
-            if (canManageMudaMudiInfo(profile) && isMudaMudiLevel(data.level)) {
+            // Dimuat walau jenjang tersimpan bukan Muda/i: kalau jenjang diubah
+            // ke Muda/i di form ini, nilai lama tetap tampil dan tidak tertimpa.
+            if (canManageMudaMudiInfo(profile)) {
                 // Data lama mungkin masih tersimpan di dokumen utama.
                 occupationStatus = data.occupation_status || '';
                 sambungNgajiStatus = data.sambung_ngaji_status || '';
@@ -122,8 +128,10 @@ export default function MemberEdit() {
                     }
                 } catch (err) {
                     console.error("Error fetching muda mudi info detail:", err);
+                    mudaMudiFailed = true;
                 }
             }
+            setMudaMudiLoadFailed(mudaMudiFailed);
 
             setFormValues({
                 family_id: data.family_id ? String(data.family_id) : '',
@@ -272,18 +280,19 @@ export default function MemberEdit() {
 
             // Info Muda/i hanya disimpan di subcollection (dibatasi rules untuk pengurus
             // Muda/i). Pengurus lain tidak pernah menyentuh field ini, jadi tidak lagi
-            // mengosongkannya.
-            const canEditMudaMudi = canManageMudaMudiInfo(profile) && isMudaMudiLevel(formValues.level);
+            // mengosongkannya. Dokumen utama dan info Muda/i disimpan dalam satu
+            // batch, dan salinan lama di dokumen utama ikut dihapus.
+            const canEditMudaMudi = canManageMudaMudiInfo(profile)
+                && isMudaMudiLevel(formValues.level)
+                && !mudaMudiLoadFailed;
             if (canEditMudaMudi) {
-                await saveMudaMudiInfo(id as string, {
+                await updateMemberWithMudaMudiInfo(id as string, body, {
                     occupation_status: formValues.occupation_status || '',
                     sambung_ngaji_status: formValues.sambung_ngaji_status || '',
                 }, profile?.uid || '');
+            } else {
+                await updateMember(id as string, body);
             }
-
-            // Kalau info Muda/i sudah tersimpan di subcollection, salinan lama di
-            // dokumen utama dihapus.
-            await updateMember(id as string, body, { removeLegacyMudaMudiFields: canEditMudaMudi });
 
             // Hitung perubahan (diff)
             const changes: Record<string, { old: unknown, new: unknown }> = {};
@@ -591,6 +600,11 @@ export default function MemberEdit() {
                                 <div className="p-1.5 bg-blue-100 text-blue-600 rounded-lg"><Briefcase size={18} /></div>
                                 Informasi Khusus Muda/i
                             </h3>
+                            {mudaMudiLoadFailed && (
+                                <p className="-mt-3 mb-6 text-sm text-amber-700">
+                                    Info Muda/i gagal dimuat, jadi tidak bisa diubah sekarang. Data lain tetap bisa disimpan; muat ulang halaman untuk mencoba lagi.
+                                </p>
+                            )}
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div>
@@ -601,6 +615,7 @@ export default function MemberEdit() {
                                             name="occupation_status"
                                             value={formValues.occupation_status}
                                             onChange={handleChange}
+                                            disabled={mudaMudiLoadFailed}
                                             className="w-full pl-10 pr-10 py-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none bg-white appearance-none"
                                         >
                                             <option value="">-- Pilih Status --</option>
@@ -620,6 +635,7 @@ export default function MemberEdit() {
                                             name="sambung_ngaji_status"
                                             value={formValues.sambung_ngaji_status}
                                             onChange={handleChange}
+                                            disabled={mudaMudiLoadFailed}
                                             className="w-full pl-10 pr-10 py-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none bg-white appearance-none"
                                         >
                                             <option value="">-- Pilih Status --</option>
