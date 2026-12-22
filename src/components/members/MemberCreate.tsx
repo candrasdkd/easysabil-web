@@ -37,6 +37,7 @@ import {
     MARRIED_LEVEL,
     OCCUPATION_STATUS_OPTIONS,
     SAMBUNG_NGAJI_STATUS_OPTIONS,
+    DEFAULT_MEMBER_ORDER,
     isMudaMudiLevel,
 } from '../../constants/member';
 
@@ -74,7 +75,7 @@ export default function MemberCreate() {
         is_educate: false,
         is_duafa: false,
         age: '0 Bulan',
-        order: 99,
+        order: DEFAULT_MEMBER_ORDER,
         occupation_status: '',
         sambung_ngaji_status: ''
     };

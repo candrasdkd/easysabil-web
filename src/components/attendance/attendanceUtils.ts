@@ -1,4 +1,4 @@
-import { isMudaMudiLevel } from '../../constants/member';
+import { DEFAULT_MEMBER_ORDER, isMudaMudiLevel } from '../../constants/member';
 import { isKelompokScoped, isMudaMudiPengurus } from '../../lib/roles';
 import type { AttendanceStatus } from '../../repositories/attendanceRepository';
 import type { UserProfile } from '../../types/auth';
@@ -82,7 +82,7 @@ export function filterInputMembers(
                 const cmp = timeB.localeCompare(timeA);
                 if (cmp !== 0) return cmp;
             }
-            return (a.order || 99) - (b.order || 99);
+            return (a.order || DEFAULT_MEMBER_ORDER) - (b.order || DEFAULT_MEMBER_ORDER);
         } else if (sortBy === 'time_asc') {
             const timeA = timesMap[a.uuid] || '';
             const timeB = timesMap[b.uuid] || '';
@@ -92,10 +92,10 @@ export function filterInputMembers(
                 const cmp = timeA.localeCompare(timeB);
                 if (cmp !== 0) return cmp;
             }
-            return (a.order || 99) - (b.order || 99);
+            return (a.order || DEFAULT_MEMBER_ORDER) - (b.order || DEFAULT_MEMBER_ORDER);
         } else if (sortBy === 'name') {
             return a.name.localeCompare(b.name);
         }
-        return (a.order || 99) - (b.order || 99);
+        return (a.order || DEFAULT_MEMBER_ORDER) - (b.order || DEFAULT_MEMBER_ORDER);
     });
 }
