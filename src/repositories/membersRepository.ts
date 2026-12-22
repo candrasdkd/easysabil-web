@@ -11,9 +11,9 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
 import type { Member } from '../types/Member';
-import type { UserProfile } from '../types/auth';
+import { hasGroupScopedAccess, type UserProfile } from '../types/auth';
+import { isMudaMudiLevel } from '../constants/mudaMudiOptions';
 
-const MUDA_LEVELS = new Set(['Pra Nikah', 'Pra Remaja', 'Remaja']);
 const ALL_MEMBERS_ROLES = new Set([0, 1, 2, 4]);
 const MUDA_ROLES = new Set([4, 5]);
 
@@ -52,7 +52,7 @@ function mapMember(snapshot: QueryDocumentSnapshot<DocumentData>): Member {
 }
 
 async function fetchBaseMembers(profile: RoleProfile): Promise<Member[]> {
-    const scopedToKelompok = profile.status === 3 || profile.status === 5;
+    const scopedToKelompok = hasGroupScopedAccess(profile);
     if (scopedToKelompok && !profile.kelompok) return [];
 
     const membersQuery = scopedToKelompok
@@ -67,18 +67,21 @@ async function fetchBaseMembers(profile: RoleProfile): Promise<Member[]> {
     return snapshot.docs.map(mapMember);
 }
 
+/**
+ * Subcollection `muda_mudi_info/detail` adalah sumber data utama. Nilai di
+ * dokumen `sensus` hanya dipakai sebagai cadangan untuk data lama yang belum
+ * dipindahkan.
+ */
 async function enrichMudaMember(member: Member): Promise<Member> {
-    if (member.occupation_status !== undefined || member.sambung_ngaji_status !== undefined) return member;
+    const legacy = {
+        occupation_status: member.occupation_status ?? '',
+        sambung_ngaji_status: member.sambung_ngaji_status ?? '',
+    };
 
     try {
         const snapshot = await getDoc(doc(db, 'sensus', member.uuid, 'muda_mudi_info', 'detail'));
-        if (!snapshot.exists()) {
-            return {
-                ...member,
-                occupation_status: '',
-                sambung_ngaji_status: '',
-            };
-        }
+        if (!snapshot.exists()) return { ...member, ...legacy };
+
         const data = snapshot.data();
         return {
             ...member,
@@ -87,11 +90,7 @@ async function enrichMudaMember(member: Member): Promise<Member> {
         };
     } catch (error) {
         console.error(`Gagal mengambil data muda/i untuk ${member.uuid}:`, error);
-        return {
-            ...member,
-            occupation_status: '',
-            sambung_ngaji_status: '',
-        };
+        return { ...member, ...legacy };
     }
 }
 
@@ -103,13 +102,13 @@ export async function getActiveMembers(): Promise<Member[]> {
 }
 
 export async function getMembersByRole(profile: RoleProfile): Promise<Member[]> {
-    if (!ALL_MEMBERS_ROLES.has(profile.status) && profile.status !== 3 && profile.status !== 5) {
+    if (!ALL_MEMBERS_ROLES.has(profile.status) && !hasGroupScopedAccess(profile)) {
         return [];
     }
 
     let members = await fetchBaseMembers(profile);
     if (!MUDA_ROLES.has(profile.status)) return members;
 
-    members = members.filter((member) => MUDA_LEVELS.has(member.level));
+    members = members.filter((member) => isMudaMudiLevel(member.level));
     return Promise.all(members.map(enrichMudaMember));
 }

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from "react-router";
+import toast from 'react-hot-toast';
 import { useCategoryOrdersStore, type OrderCategory } from '../store/categoryOrdersStore';
 import {
     RefreshCw,
@@ -330,7 +331,7 @@ export default function OrderCategoryScreen() {
                 handleCloseModal();
                 await fetchCategories();
             } else {
-                alert(`Gagal menyimpan: ${result.error}`);
+                toast.error(`Gagal menyimpan: ${result.error}`);
             }
         } finally {
             setSaving(false);
@@ -350,7 +351,7 @@ export default function OrderCategoryScreen() {
                 setDeleteTarget(null);
                 await fetchCategories();
             } else {
-                alert(`Gagal menghapus: ${result.error}`);
+                toast.error(`Gagal menghapus: ${result.error}`);
             }
         } finally {
             setDeleting(false);

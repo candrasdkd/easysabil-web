@@ -2,10 +2,9 @@ import React, { useEffect, useMemo, useState, useRef } from "react";
 import { useLocation } from "react-router";
 import dayjs from "dayjs";
 import {
-    Search, Loader2, AlertCircle, TrendingUp, ShoppingBag, ShieldOff
+    Search, Loader2, AlertCircle, TrendingUp, ShoppingBag
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useAuth } from '../contexts/auth';
 
 import { useOrders, useOrderDropdowns } from "../hooks/useOrders";
 import { useOrderStats } from "../hooks/useOrderStats";
@@ -94,7 +93,18 @@ const OrderListContent: React.FC = () => {
         [dataDropdownSensus, memberSearch]
     );
 
-    const existingUserIds = useMemo(() => new Set(filteredOrder.map(o => String(o.user_id))), [filteredOrder]);
+    // Pemesan yang sudah punya pesanan di kategori yang sedang dipilih di form.
+    // Dihitung dari semua pesanan (bukan hasil filter/pencarian), dan pesanan yang
+    // sedang diedit tidak dihitung supaya pemesannya tetap bisa dipilih.
+    const existingUserIds = useMemo(() => {
+        const categoryId = String(dataUpload.category.id || settingFilter.category.id || '');
+        if (!categoryId) return new Set<string>();
+        return new Set(
+            dataOrder
+                .filter(o => String(o.id_category_order) === categoryId && o.id !== dataUpload.idCard)
+                .map(o => String(o.user_id)),
+        );
+    }, [dataOrder, dataUpload.category.id, dataUpload.idCard, settingFilter.category.id]);
 
     // --- Handlers ---
 
@@ -156,6 +166,12 @@ const OrderListContent: React.FC = () => {
             return;
         }
 
+        const unitPrice = parseInt(String(dataUpload.category.price), 10);
+        if (!unitPrice || unitPrice <= 0) {
+            toast.error("Harga kategori tidak valid. Pilih ulang kategori pesanan.");
+            return;
+        }
+
         if (dataUpload.isPayment) {
             if (!dataUpload.moneyHolder?.trim()) return toast.error("Harap pilih siapa 'Pemegang Uang'.");
             if (!dataUpload.paymentMethod?.trim()) return toast.error("Harap pilih 'Metode Pembayaran'.");
@@ -169,7 +185,7 @@ const OrderListContent: React.FC = () => {
             id_category_order: String(dataUpload.category.id),
             name_category: dataUpload.category.label,
             total_order: parseInt(dataUpload.totalOrder),
-            unit_price: parseInt(String(dataUpload.category.price)),
+            unit_price: unitPrice,
             note: dataUpload.note,
             is_payment: dataUpload.isPayment,
             money_holder: dataUpload.isPayment ? dataUpload.moneyHolder : null,
@@ -381,7 +397,17 @@ const OrderListContent: React.FC = () => {
                 isOpen={modalFilter}
                 onClose={() => setModalFilter(false)}
                 categoryLabel={settingFilter.category.label}
-                onCategoryChange={(label, id) => setSettingFilter({ ...settingFilter, category: { label, value: label, id: id || "", name: label, price: "0" } })}
+                onCategoryChange={(label, id) => {
+                    // Bawa harga kategori yang dipilih; sebelumnya di-set "0" sehingga
+                    // pesanan baru dari filter ini tersimpan dengan harga Rp 0.
+                    const selected = dataDropdownCategory.find(c => String(c.id) === id);
+                    setSettingFilter({
+                        ...settingFilter,
+                        category: id && selected
+                            ? { label, value: label, id, name: selected.name ?? label, price: String(selected.price ?? '') }
+                            : { label: 'Semua Kategori', value: '', id: '', name: '', price: '' },
+                    });
+                }}
                 dataDropdownCategory={dataDropdownCategory}
                 isPayment={settingFilter.isPayment}
                 onPaymentStatusChange={(status) => setSettingFilter({ ...settingFilter, isPayment: status })}
@@ -410,27 +436,5 @@ const OrderListContent: React.FC = () => {
     );
 };
 
-const OrderListPage: React.FC = () => {
-    const { profile } = useAuth();
-    const hasAccess = profile?.status === 0
-        || profile?.status === 1
-        || (profile?.status === 3 && profile.kelompok === 'Kelompok 1');
-
-    if (hasAccess) return <OrderListContent />;
-
-    return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-            <div className="text-center">
-                <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <ShieldOff size={32} className="text-red-500" />
-                </div>
-                <h2 className="text-xl font-bold text-slate-800 mb-2">Akses Dibatasi</h2>
-                <p className="text-slate-500 text-sm">
-                    Halaman ini hanya dapat diakses oleh Super Admin, Admin, atau Pengurus Kelompok 1.
-                </p>
-            </div>
-        </div>
-    );
-};
-
-export default OrderListPage;
+// Akses dibatasi di routes.tsx (ProtectedRoute ordersOnly / canManageOrders).
+export default OrderListContent;

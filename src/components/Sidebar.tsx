@@ -20,7 +20,7 @@ import {
     CalendarDays,
 } from 'lucide-react';
 import { useAuth } from '../contexts/auth';
-import { canAccessAttendance } from '../types/auth';
+import { canAccessAttendance, canManageOrders } from '../types/auth';
 
 const baseNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -46,10 +46,7 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
         setIsOpen(false);
     }, [location.pathname]);
 
-    const canSeeOrders =
-        profile?.status === 0 ||
-        profile?.status === 1 ||
-        (profile?.status === 3 && profile?.kelompok === 'Kelompok 1');
+    const canSeeOrders = canManageOrders(profile);
     const canSeeAttendance = canAccessAttendance(profile);
 
     const navItems = baseNavItems.filter((item) => item.path !== '/attendance' || canSeeAttendance);

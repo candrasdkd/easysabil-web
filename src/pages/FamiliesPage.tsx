@@ -1,10 +1,18 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
     collection,
-    addDoc, doc, updateDoc, deleteDoc, writeBatch, getDocs
+    addDoc, doc, writeBatch
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
 import { useAuth } from '../contexts/auth';
+import { hasGroupScopedAccess } from '../types/auth';
+import {
+    countFamilyMembers,
+    getFamilyIdsWithMembers,
+    removeFamily,
+    updateFamilyAndMembers,
+} from '../repositories/familiesRepository';
+import { useMembersStore, useRoleMembersStore } from '../store/membersStore';
 import toast from 'react-hot-toast';
 import { Plus, Pencil, Trash2, X, Check, Users, Download, Upload, ChevronLeft, ChevronRight, ArrowUpDown, ChevronDown, RefreshCw } from 'lucide-react';
 import { saveAs } from 'file-saver';
@@ -23,10 +31,12 @@ type ExcelRow = ExcelCell[];
 
 const EMPTY_FORM = { name: '', kelompok: '' };
 
+const familyKey = (name: string, kelompok: string) => `${name.trim().toUpperCase()}|${kelompok.trim()}`;
+
 export default function FamiliesPage() {
     const [saving, setSaving] = useState(false);
     const [showModal, setShowModal] = useState(false);
-    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingFamily, setEditingFamily] = useState<Family | null>(null);
     const [form, setForm] = useState(EMPTY_FORM);
     const [familyToDelete, setFamilyToDelete] = useState<Family | null>(null);
     const [isDeletingFamily, setIsDeletingFamily] = useState(false);
@@ -61,14 +71,14 @@ export default function FamiliesPage() {
     };
 
     const openCreate = () => {
-        setEditingId(null);
+        setEditingFamily(null);
         // Status 3: auto-set kelompok to their own
         setForm({ name: '', kelompok: isKelompokAdmin ? (profile?.kelompok ?? '') : '' });
         setShowModal(true);
     };
 
     const openEdit = (f: Family) => {
-        setEditingId(f.id);
+        setEditingFamily(f);
         setForm({ name: f.name, kelompok: f.kelompok });
         setShowModal(true);
     };
@@ -81,13 +91,18 @@ export default function FamiliesPage() {
         }
         setSaving(true);
         try {
-            if (editingId) {
-                await updateDoc(doc(db, 'families', editingId), {
-                    name: form.name.trim(),
-                    kelompok: form.kelompok,
-                });
-                await logAudit('UPDATE', 'FAMILY', editingId, form.name.trim(), profile, { name: form.name.trim(), kelompok: form.kelompok }, `Mengubah data keluarga: ${form.name.trim()}`);
-                toast.success('Keluarga berhasil diperbarui');
+            if (editingFamily) {
+                const changes = { name: form.name.trim(), kelompok: form.kelompok };
+                // Nama keluarga & kelompok anggotanya ikut diperbarui.
+                const updatedMembers = await updateFamilyAndMembers(editingFamily, changes);
+                await logAudit('UPDATE', 'FAMILY', editingFamily.id, changes.name, profile, { ...changes, updated_members: updatedMembers }, `Mengubah data keluarga: ${changes.name}`);
+                if (updatedMembers > 0) {
+                    useMembersStore.getState().invalidate();
+                    useRoleMembersStore.getState().invalidate();
+                }
+                toast.success(updatedMembers > 0
+                    ? `Keluarga berhasil diperbarui (${updatedMembers} anggota ikut diperbarui)`
+                    : 'Keluarga berhasil diperbarui');
             } else {
                 const docRef = await addDoc(collection(db, 'families'), {
                     name: form.name.trim(),
@@ -100,7 +115,7 @@ export default function FamiliesPage() {
             refreshStore();
         } catch (e) {
             console.error(e);
-            toast.error('Gagal menyimpan data');
+            toast.error(`Gagal menyimpan data: ${getErrorMessage(e)}`);
         } finally {
             setSaving(false);
         }
@@ -114,7 +129,15 @@ export default function FamiliesPage() {
         if (!familyToDelete) return;
         setIsDeletingFamily(true);
         try {
-            await deleteDoc(doc(db, 'families', familyToDelete.id));
+            // Jangan sampai anggota menunjuk ke keluarga yang sudah tidak ada.
+            const memberCount = await countFamilyMembers(familyToDelete);
+            if (memberCount > 0) {
+                toast.error(`Keluarga ${familyToDelete.name} masih punya ${memberCount} anggota. Pindahkan atau hapus anggotanya dulu di menu Sensus.`, { duration: 6000 });
+                setFamilyToDelete(null);
+                return;
+            }
+
+            await removeFamily(familyToDelete.id);
             if (profile) {
                 await logAudit('DELETE', 'FAMILY', familyToDelete.id, familyToDelete.name, profile, null, `Menghapus keluarga: ${familyToDelete.name}`);
             }
@@ -206,6 +229,9 @@ export default function FamiliesPage() {
             }
 
             const recordsToImport = [];
+            const invalidKelompokRows: string[] = [];
+            const duplicateRows: string[] = [];
+            const existingKeys = new Set(families.map(f => familyKey(f.name, f.kelompok)));
 
             for (let i = headerRowIndex + 1; i < jsonData.length; i++) {
                 const row = jsonData[i];
@@ -219,10 +245,28 @@ export default function FamiliesPage() {
                     kelompokValue = profile.kelompok;
                 }
 
-                recordsToImport.push({
-                    name: sanitizeExcelInput(familyName),
-                    kelompok: kelompokValue,
-                });
+                if (!KELOMPOK_OPTIONS.includes(kelompokValue)) {
+                    invalidKelompokRows.push(`${i + 1} (${kelompokValue || 'kosong'})`);
+                    continue;
+                }
+
+                const name = sanitizeExcelInput(familyName);
+                const key = familyKey(name, kelompokValue);
+                if (existingKeys.has(key)) {
+                    duplicateRows.push(`${i + 1} (${name})`);
+                    continue;
+                }
+                existingKeys.add(key);
+
+                recordsToImport.push({ name, kelompok: kelompokValue });
+            }
+
+            if (invalidKelompokRows.length > 0) {
+                throw new Error(`Kelompok tidak valid di baris: ${invalidKelompokRows.join(', ')}. Gunakan salah satu: ${KELOMPOK_OPTIONS.join(', ')}.`);
+            }
+
+            if (duplicateRows.length > 0) {
+                throw new Error(`Keluarga berikut sudah ada di kelompok yang sama, jadi tidak diimport ulang:\nBaris ${duplicateRows.join(', ')}\n\nHapus baris tersebut dari file lalu import lagi.`);
             }
 
             if (recordsToImport.length === 0) {
@@ -292,35 +336,37 @@ export default function FamiliesPage() {
 
             const headers = jsonData[headerRowIndex].map((value) => String(value ?? ''));
             const colName = headers.findIndex((header) => header.includes('Nama Keluarga'));
+            const colKelompok = headers.findIndex((header) => header.includes('Kelompok'));
 
-            if (colName === -1) {
-                throw new Error('Kolom Nama Keluarga tidak ditemukan.');
+            if (colName === -1 || colKelompok === -1) {
+                throw new Error('Kolom Nama Keluarga atau Kelompok tidak ditemukan.');
             }
 
-            const namesToDelete = new Set<string>();
+            // Cocokkan nama + kelompok (bukan nama saja), supaya keluarga bernama
+            // sama di kelompok lain tidak ikut terhapus.
+            const keysToDelete = new Set<string>();
             for (let i = headerRowIndex + 1; i < jsonData.length; i++) {
                 const row = jsonData[i];
                 if (!row || row.length === 0 || !row[colName]) continue;
-                namesToDelete.add(row[colName].toString().trim().toUpperCase());
+                const kelompokValue = isKelompokAdmin && profile?.kelompok
+                    ? profile.kelompok
+                    : sanitizeExcelInput(row[colKelompok]);
+                keysToDelete.add(familyKey(sanitizeExcelInput(row[colName].toString().trim().toUpperCase()), kelompokValue));
             }
 
-            if (namesToDelete.size === 0) {
+            if (keysToDelete.size === 0) {
                 throw new Error('Tidak ada nama keluarga yang ditemukan untuk dihapus.');
             }
 
-            // We need to fetch all families first or use the state `displayed` (or maybe fetch fresh)
-            // But we already have `displayed` which contains the current loaded data? Let's fetch fresh.
-            const querySnapshot = await getDocs(collection(db, 'families'));
-            const allFamilies: Family[] = querySnapshot.docs.map((familyDocument) => {
-                const data = familyDocument.data();
-                return {
-                    id: familyDocument.id,
-                    name: typeof data.name === 'string' ? data.name : '',
-                    kelompok: typeof data.kelompok === 'string' ? data.kelompok : '',
-                };
-            });
+            // Hanya keluarga yang memang terlihat oleh pengguna ini (sudah difilter per peran).
+            const matchedFamilies = families.filter(f => keysToDelete.has(familyKey(f.name, f.kelompok)));
 
-            const familiesToDelete = allFamilies.filter(f => namesToDelete.has(f.name.toUpperCase()));
+            // Keluarga yang sudah punya anggota tidak ikut di-rollback.
+            const idsWithMembers = await getFamilyIdsWithMembers(matchedFamilies.map(f => f.id));
+            const familiesToDelete = matchedFamilies.filter(f => !idsWithMembers.has(f.id));
+            if (idsWithMembers.size > 0) {
+                toast(`${idsWithMembers.size} keluarga dilewati karena sudah punya anggota.`, { duration: 6000 });
+            }
 
             if (familiesToDelete.length === 0) {
                 toast.success('Tidak ada data keluarga yang cocok untuk dihapus (Mungkin sudah dihapus).', { id: toastId });
@@ -378,8 +424,9 @@ export default function FamiliesPage() {
         return families.filter(f => {
             const matchSearch = f.name.toLowerCase().includes(search.toLowerCase());
             const matchKelompok = kelompokFilter ? f.kelompok === kelompokFilter : true;
-            // Status 3/4/5 only see their own kelompok
-            const matchRole = (profile?.status ?? 0) <= 2 || f.kelompok === profile?.kelompok;
+            // Hanya pengurus kelompok (status 3/5) yang dibatasi ke kelompoknya sendiri.
+            // Status 4 (Muda/i Desa) adalah tingkat desa dan tidak punya kelompok.
+            const matchRole = !hasGroupScopedAccess(profile) || f.kelompok === profile?.kelompok;
             return matchSearch && matchKelompok && matchRole;
         });
     }, [families, search, kelompokFilter, profile]);
@@ -454,7 +501,7 @@ export default function FamiliesPage() {
                         </button>
                     )}
                 </div>
-                {(profile?.status ?? 0) <= 2 && (
+                {!hasGroupScopedAccess(profile) && (
                     <div className="relative sm:w-48">
                         <select
                             value={kelompokFilter}
@@ -582,7 +629,7 @@ export default function FamiliesPage() {
                     <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 animate-fade-up">
                         <div className="flex items-center justify-between mb-5">
                             <h3 className="text-lg font-bold text-slate-900">
-                                {editingId ? 'Edit Keluarga' : 'Tambah Keluarga'}
+                                {editingFamily ? 'Edit Keluarga' : 'Tambah Keluarga'}
                             </h3>
                             <button onClick={() => !saving && setShowModal(false)}
                                 className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">

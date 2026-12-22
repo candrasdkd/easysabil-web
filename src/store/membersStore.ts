@@ -53,7 +53,7 @@ export const useMembersStore = create<AllMembersState>((set, get) => ({
 
     invalidate: () => {
         activeMembersRequest += 1;
-        set({ lastFetchedAt: null, isInitialized: false, loading: false });
+        set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
 }));
 
@@ -101,6 +101,6 @@ export const useRoleMembersStore = create<RoleMembersState>((set, get) => ({
 
     invalidate: () => {
         activeRoleMembersRequest += 1;
-        set({ lastFetchedAt: null, isInitialized: false, loading: false });
+        set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
 }));

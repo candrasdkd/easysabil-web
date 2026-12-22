@@ -82,6 +82,6 @@ export const useCategoryOrdersStore = create<CategoryOrdersState>((set, get) => 
 
     invalidate: () => {
         activeCategoriesRequest += 1;
-        set({ lastFetchedAt: null, isInitialized: false, loading: false });
+        set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
 }));

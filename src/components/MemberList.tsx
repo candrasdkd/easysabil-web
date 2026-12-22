@@ -32,7 +32,8 @@ import { logAudit } from '../utils/auditLogger';
 import { useMembersStore, useRoleMembersStore } from '../store/membersStore';
 import { getErrorMessage } from '../lib/errors';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
-import { formatAge, sanitizeExcelInput } from '../utils/formatters';
+import { buildMemberMatchKey, formatAge, parseExcelDate, sanitizeExcelInput } from '../utils/formatters';
+import { hasGroupScopedAccess } from '../types/auth';
 
 dayjs.locale('id');
 
@@ -249,6 +250,15 @@ export default function MemberList({ loading, members, refreshMembers }: Props) 
             if (sortConfig.key === 'name') {
                 aVal = a.alias || a.name;
                 bVal = b.alias || b.name;
+            }
+
+            // Kolom "age" berisi teks ("10 Tahun" < "9 Tahun" secara string), jadi urutkan
+            // dari tanggal lahir: makin muda = tanggal lahir makin besar.
+            if (sortConfig.key === 'age') {
+                if (!a.date_of_birth) return 1;
+                if (!b.date_of_birth) return -1;
+                const ageComparison = b.date_of_birth.localeCompare(a.date_of_birth);
+                return sortConfig.direction === 'asc' ? ageComparison : -ageComparison;
             }
 
             if (aVal == null) return 1;
@@ -564,65 +574,86 @@ export default function MemberList({ loading, members, refreshMembers }: Props) 
 
             const recordsToImport = [];
             const unknownFamilies = new Set<string>();
+            const invalidDateRows: string[] = [];
+            const missingKelompokRows: string[] = [];
+            const duplicateRows: string[] = [];
+            const existingMemberKeys = new Set(
+                members.map(m => buildMemberMatchKey(m.name, m.family_name, m.date_of_birth)),
+            );
+            const scopedKelompok = hasGroupScopedAccess(profile) ? profile?.kelompok ?? '' : '';
 
             for (let i = headerRowIndex + 1; i < jsonData.length; i++) {
                 const row = jsonData[i];
                 if (!row || row.length === 0 || !row[colName]) continue;
+                const excelRowNumber = String(i + 1);
 
                 const familyName = row[colFamily]?.toString().trim() || '';
-                const familyObj = familyName ? listFamily.find(f => f.name.toLowerCase() === familyName.toLowerCase()) : undefined;
+                const rowKelompok = colKelompok !== -1 ? sanitizeExcelInput(row[colKelompok]) : '';
+                const familyObj = familyName
+                    ? listFamily.find(f =>
+                        f.name.toLowerCase() === familyName.toLowerCase()
+                        && (!rowKelompok || f.kelompok === rowKelompok))
+                    : undefined;
 
                 if (!familyObj) {
                     unknownFamilies.add(familyName || '(Kosong)');
                 }
 
-                let dobStr = row[colDob]?.toString().trim() || dayjs().format('YYYY-MM-DD');
-                // Support excel serial date numbers
-                if (typeof row[colDob] === 'number') {
-                    // Excel dates roughly: days since Dec 30 1899
-                    const d = new Date(Math.round((row[colDob] - 25569) * 86400 * 1000));
-                    dobStr = dayjs(d).format('YYYY-MM-DD');
-                } else if (typeof row[colDob] === 'string') {
-                    // Support DD/MM/YYYY format string
-                    const parts = row[colDob].split('/');
-                    if (parts.length === 3) {
-                        const day = parts[0].padStart(2, '0');
-                        const month = parts[1].padStart(2, '0');
-                        let year = parts[2];
-                        if (year.length === 2) {
-                            year = parseInt(year) > 50 ? `19${year}` : `20${year}`;
-                        }
-                        const parsedDate = dayjs(`${year}-${month}-${day}`);
-                        if (parsedDate.isValid()) {
-                            dobStr = parsedDate.format('YYYY-MM-DD');
-                        }
-                    }
+                // Sel kosong disimpan kosong (bukan tanggal hari ini); format
+                // yang tidak dikenali ditolak supaya umur tidak jadi "NaN".
+                const dobStr = colDob !== -1 ? parseExcelDate(row[colDob]) : '';
+                if (dobStr === null) {
+                    invalidDateRows.push(excelRowNumber);
+                    continue;
                 }
+
+                // Kelompok anggota mengikuti keluarganya (template tidak punya
+                // kolom Kelompok); pengurus kelompok selalu ke kelompoknya sendiri.
+                const finalKelompok = scopedKelompok || familyObj?.kelompok || rowKelompok;
+                if (familyObj && !finalKelompok) {
+                    missingKelompokRows.push(excelRowNumber);
+                }
+
+                const memberName = sanitizeExcelInput(row[colName]);
+                const resolvedFamilyName = familyObj ? familyObj.name : sanitizeExcelInput(familyName);
+                const matchKey = buildMemberMatchKey(memberName, resolvedFamilyName, dobStr);
+                if (existingMemberKeys.has(matchKey)) {
+                    duplicateRows.push(`${excelRowNumber} (${memberName})`);
+                    continue;
+                }
+                existingMemberKeys.add(matchKey);
 
                 const isActiveStr = row[colActive]?.toString().toLowerCase() || '';
                 const isActive = isActiveStr === 'aktif' || isActiveStr === 'true' || isActiveStr === '1';
 
-                let finalKelompok = sanitizeExcelInput(row[colKelompok]);
-                if ((profile?.status === 3 || profile?.status === 5) && profile?.kelompok) {
-                    finalKelompok = profile.kelompok;
-                }
-
                 recordsToImport.push({
-                    name: sanitizeExcelInput(row[colName]),
-                    alias: sanitizeExcelInput(row[colAlias]) || sanitizeExcelInput(row[colName]),
+                    name: memberName,
+                    alias: sanitizeExcelInput(row[colAlias]) || memberName,
                     kelompok: finalKelompok,
                     date_of_birth: dobStr,
                     gender: sanitizeExcelInput(row[colGender]),
                     level: sanitizeExcelInput(row[colLevel]),
                     marriage_status: sanitizeExcelInput(row[colMarriage]),
                     family_id: familyObj ? familyObj.id : null,
-                    family_name: familyObj ? familyObj.name : sanitizeExcelInput(familyName),
+                    family_name: resolvedFamilyName,
                     is_active: isActive,
                     is_educate: false,
                     order: parseInt(row[colOrder]?.toString() || '999', 10) || 999,
                     age: formatAge(dobStr),
                     created_at: new Date().toISOString()
                 });
+            }
+
+            if (invalidDateRows.length > 0) {
+                throw new Error(`Format Tgl Lahir tidak dikenali di baris: ${invalidDateRows.join(', ')}. Gunakan YYYY-MM-DD atau DD/MM/YYYY.`);
+            }
+
+            if (missingKelompokRows.length > 0) {
+                throw new Error(`Keluarga di baris ${missingKelompokRows.join(', ')} belum punya Kelompok. Lengkapi kelompok keluarga tersebut di menu Keluarga.`);
+            }
+
+            if (duplicateRows.length > 0) {
+                throw new Error(`Data berikut sudah ada di sensus (nama, keluarga, dan tgl lahir sama), jadi tidak diimport ulang:\nBaris ${duplicateRows.join(', ')}\n\nHapus baris tersebut dari file lalu import lagi.`);
             }
 
             if (recordsToImport.length === 0) {
@@ -713,24 +744,36 @@ export default function MemberList({ loading, members, refreshMembers }: Props) 
             }
 
             const headers = jsonData[headerRowIndex].map((value) => String(value ?? ''));
-            const colName = headers.findIndex(h => typeof h === 'string' && h.includes('Nama Asli'));
+            const getColIndex = (name: string) => headers.findIndex(h => typeof h === 'string' && h.includes(name));
+            const colName = getColIndex('Nama Asli');
+            const colFamily = getColIndex('Nama Keluarga');
+            const colDob = getColIndex('Tgl Lahir');
 
-            if (colName === -1) {
-                throw new Error('Kolom Nama Asli tidak ditemukan.');
+            if (colName === -1 || colFamily === -1 || colDob === -1) {
+                throw new Error('Kolom Nama Keluarga, Nama Asli, atau Tgl Lahir tidak ditemukan. Gunakan file yang sama dengan saat import.');
             }
 
-            const namesToDelete = new Set<string>();
+            // Cocokkan nama + keluarga + tgl lahir, supaya anggota lama yang
+            // kebetulan bernama sama tidak ikut terhapus.
+            const keysToDelete = new Set<string>();
             for (let i = headerRowIndex + 1; i < jsonData.length; i++) {
                 const row = jsonData[i];
                 if (!row || row.length === 0 || !row[colName]) continue;
-                namesToDelete.add(row[colName].toString().trim());
+                const dob = parseExcelDate(row[colDob]);
+                if (dob === null) continue;
+                keysToDelete.add(buildMemberMatchKey(
+                    sanitizeExcelInput(row[colName]),
+                    row[colFamily]?.toString() ?? '',
+                    dob,
+                ));
             }
 
-            if (namesToDelete.size === 0) {
+            if (keysToDelete.size === 0) {
                 throw new Error('Tidak ada nama yang ditemukan untuk dihapus.');
             }
 
-            const membersToDelete = members.filter(m => namesToDelete.has(m.name));
+            const membersToDelete = members.filter(m =>
+                keysToDelete.has(buildMemberMatchKey(m.name, m.family_name, m.date_of_birth)));
 
             if (membersToDelete.length === 0) {
                 toast.success('Tidak ada data yang cocok untuk dihapus (Mungkin sudah dihapus).', { id: toastId });
@@ -1203,7 +1246,7 @@ export default function MemberList({ loading, members, refreshMembers }: Props) 
                             </div>
 
                             {/* Kelompok Filter (Hanya tampil jika bukan admin kelompok) */}
-                            {profile?.status !== 3 && profile?.status !== 5 && (
+                            {!hasGroupScopedAccess(profile) && (
                                 <div>
                                     <label className="block text-sm font-semibold text-slate-700 mb-2">Kelompok</label>
                                     <div className="relative">
