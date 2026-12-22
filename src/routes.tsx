@@ -82,8 +82,8 @@ export default function AppRoutes() {
                         <Route path="/members/new" element={<ProtectedPage><MemberCreatePage /></ProtectedPage>} />
                         <Route path="/members/:id/edit" element={<ProtectedPage><MemberEditPage /></ProtectedPage>} />
                         <Route path="/members/:id" element={<ProtectedPage><MemberDetailPage /></ProtectedPage>} />
-                        <Route path="/category-orders" element={<ProtectedPage><CategoryOrdersPage /></ProtectedPage>} />
-                        <Route path="/category-orders/list" element={<ProtectedPage><OrdersPage /></ProtectedPage>} />
+                        <Route path="/category-orders" element={<ProtectedRoute ordersOnly><CategoryOrdersPage /></ProtectedRoute>} />
+                        <Route path="/category-orders/list" element={<ProtectedRoute ordersOnly><OrdersPage /></ProtectedRoute>} />
                         <Route path="/rekap" element={<ProtectedPage><CensusSummaryPage /></ProtectedPage>} />
                         <Route path="/attendance" element={<ProtectedRoute attendanceOnly><AttendancePage /></ProtectedRoute>} />
                     </Routes>

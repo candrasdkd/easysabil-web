@@ -59,6 +59,13 @@ service cloud.firestore {
       return isDesaLevel() || (isKelompokLevel() && resource.data.kelompok == getUserData().kelompok);
     }
 
+    // Pemesanan: Super Admin, Admin, dan Pengurus Kelompok (status 3) Kelompok 1.
+    // Harus sama dengan canManageOrders() di src/types/auth.ts.
+    function canManageOrders() {
+      return isSuperAdminOrAdmin()
+        || (hasStatus([3]) && getUserData().get('kelompok', '') == 'Kelompok 1');
+    }
+
     // ------------------------------------------------------------------
     // COLLECTION: users
     // ------------------------------------------------------------------
@@ -119,16 +126,14 @@ service cloud.firestore {
 
     // COLLECTION: category_orders
     match /category_orders/{categoryId} {
-      allow read: if isActiveUser();
-      allow write: if isDesaLevel();
+      allow read, write: if canManageOrders();
     }
 
     // COLLECTION: orders
+    // Dokumen pesanan tidak punya field `kelompok`, jadi tidak memakai
+    // canCreateData()/canUpdateData() seperti koleksi sensus.
     match /orders/{orderId} {
-      allow read: if isActiveUser();
-      allow create: if canCreateData();
-      allow update: if canUpdateData();
-      allow delete: if canDeleteData();
+      allow read, write: if canManageOrders();
     }
 
     // COLLECTION: attendance_sessions (Absensi Sesi Harian)

@@ -33,6 +33,8 @@ import {
     type MudaMudiInfo
 } from '../constants/mudaMudiOptions';
 import { getErrorMessage } from '../lib/errors';
+import { formatAge } from '../utils/formatters';
+import { logAudit } from '../utils/auditLogger';
 
 dayjs.locale('id');
 
@@ -97,7 +99,9 @@ export default function MemberShow() {
             if (!docSnap.exists()) {
                 throw new Error("Data tidak ditemukan");
             }
-            const memberData = { uuid: docSnap.id, ...docSnap.data() } as Member;
+            // ID dokumen harus menang atas field `uuid` lama di data, supaya edit/hapus
+            // selalu mengenai dokumen yang benar.
+            const memberData = { ...docSnap.data(), uuid: docSnap.id } as Member;
             setMember(memberData);
 
             if (profile && isMudaMudiRole(profile.status) && isMudaMudiLevel(memberData.level)) {
@@ -105,6 +109,12 @@ export default function MemberShow() {
                     const mmSnap = await getDoc(doc(db, 'sensus', docSnap.id, 'muda_mudi_info', 'detail'));
                     if (mmSnap.exists()) {
                         setMudaMudiInfo(mmSnap.data() as MudaMudiInfo);
+                    } else if (memberData.occupation_status || memberData.sambung_ngaji_status) {
+                        // Data lama yang masih tersimpan di dokumen utama.
+                        setMudaMudiInfo({
+                            occupation_status: memberData.occupation_status,
+                            sambung_ngaji_status: memberData.sambung_ngaji_status,
+                        });
                     } else {
                         setMudaMudiInfo(null);
                     }
@@ -142,6 +152,7 @@ export default function MemberShow() {
         setIsLoading(true);
         try {
             await deleteDoc(doc(db, 'sensus', member.uuid));
+            await logAudit('DELETE', 'MEMBER', member.uuid, member.name, profile, null, `Menghapus anggota: ${member.name}`);
 
             useMembersStore.getState().invalidate();
             useRoleMembersStore.getState().invalidate();
@@ -240,7 +251,7 @@ export default function MemberShow() {
                                 icon={Calendar}
                                 label="Tanggal Lahir"
                                 value={member.date_of_birth ? dayjs(member.date_of_birth).format('DD MMMM YYYY') : '-'}
-                                subValue={`${member.age} Tahun`}
+                                subValue={formatAge(member.date_of_birth)}
                             />
                             <DetailItem
                                 icon={Heart}

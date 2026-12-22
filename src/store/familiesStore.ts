@@ -53,6 +53,6 @@ export const useFamiliesStore = create<FamiliesState>((set, get) => ({
 
     invalidate: () => {
         activeFamiliesRequest += 1;
-        set({ lastFetchedAt: null, isInitialized: false, loading: false });
+        set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
 }));

@@ -1,17 +1,4 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import {
-    collection,
-    query,
-    where,
-    getDocs,
-    doc,
-    setDoc,
-    getDoc,
-    serverTimestamp,
-    type FieldValue,
-    type Timestamp,
-} from 'firebase/firestore';
-import { db } from '../firebase/client';
 import dayjs from 'dayjs';
 import 'dayjs/locale/id';
 import toast from 'react-hot-toast';
@@ -26,38 +13,41 @@ import { useRoleMembersStore } from '../store/membersStore';
 import { useAuth } from '../contexts/auth';
 import { logAudit } from '../utils/auditLogger';
 import { getKelompokSlug } from '../constants/mudaMudiOptions';
+import {
+    getAttendanceSession,
+    getAttendanceSessionsInRange,
+    getSessionDocId,
+    saveAttendanceRecord,
+    type AttendanceSession,
+    type AttendanceStatus,
+    type SessionRecord,
+} from '../repositories/attendanceRepository';
 import CustomDatePicker from './CustomDatePicker';
 
 dayjs.locale('id');
 
-export interface SessionRecord {
-    status: 'H' | 'I' | 'S' | 'A';
-    note?: string;
-    time?: string;
-}
-
-export interface AttendanceSession {
-    date: string;
-    kelompok: string;
-    day_label: string;
-    records: Record<string, SessionRecord>;
-    created_at?: Timestamp;
-    created_by?: string;
-    updated_at?: Timestamp;
-    updated_by?: string;
-}
-
 type SortMode = 'order' | 'time_desc' | 'time_asc' | 'name';
 
-interface AttendanceSessionPayload {
-    date: string;
-    kelompok: string;
-    day_label: string;
-    records: Record<string, SessionRecord>;
-    updated_at: FieldValue;
-    updated_by: string;
-    created_at?: FieldValue;
-    created_by?: string;
+const NOTE_SAVE_DELAY_MS = 400;
+
+interface PendingNoteSave {
+    timer: ReturnType<typeof setTimeout>;
+    run: () => void;
+}
+
+function nextCycledStatus(current: AttendanceStatus | undefined): AttendanceStatus | undefined {
+    if (!current) return 'H';
+    if (current === 'H') return 'I';
+    if (current === 'I') return 'S';
+    if (current === 'S') return 'A';
+    return undefined;
+}
+
+function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
+    if (!(key in map)) return map;
+    const next = { ...map };
+    delete next[key];
+    return next;
 }
 
 export default function AttendanceLog() {
@@ -75,7 +65,7 @@ export default function AttendanceLog() {
     const [selectedGender, setSelectedGender] = useState<string>('SEMUA');
     const [selectedLevel, setSelectedLevel] = useState<string>('SEMUA');
     const [availableKelompoks, setAvailableKelompoks] = useState<string[]>([]);
-    const [recordsMap, setRecordsMap] = useState<Record<string, 'H' | 'I' | 'S' | 'A'>>({});
+    const [recordsMap, setRecordsMap] = useState<Record<string, AttendanceStatus>>({});
     const [notesMap, setNotesMap] = useState<Record<string, string>>({});
     const [timesMap, setTimesMap] = useState<Record<string, string>>({});
     const [sortBy, setSortBy] = useState<SortMode>('order');
@@ -83,7 +73,15 @@ export default function AttendanceLog() {
     const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
     const [sessionDocExists, setSessionDocExists] = useState<boolean>(false);
 
-    const noteDebounceTimer = useRef<NodeJS.Timeout | null>(null);
+    // Kunci sesi (tanggal + kelompok) yang sedang tampil, untuk mengabaikan
+    // hasil fetch/simpan yang selesai setelah pengguna pindah tanggal.
+    const activeSessionKeyRef = useRef<string>('');
+    // Sesi yang sudah diketahui ada di server (dibuat/di-fetch).
+    const knownSessionsRef = useRef<Set<string>>(new Set());
+    const sessionRequestRef = useRef(0);
+    const rekapRequestRef = useRef(0);
+    const pendingSaveCountRef = useRef(0);
+    const pendingNoteSavesRef = useRef<Map<string, PendingNoteSave>>(new Map());
 
     // --- STATE REKAP SESSIONS & SUMMARIES ---
     const [rekapStartDate, setRekapStartDate] = useState<string>(dayjs().startOf('month').format('YYYY-MM-DD'));
@@ -203,113 +201,53 @@ export default function AttendanceLog() {
         }
     }, [members, profile, selectedKelompok]);
 
-    // --- REALTIME AUTO SAVE FUNCTION ---
-    const autoSaveSession = useCallback(async (
-        targetRecords: Record<string, 'H' | 'I' | 'S' | 'A'>,
-        targetNotes: Record<string, string>,
-        targetTimes: Record<string, string>
-    ) => {
-        if (!selectedKelompok || !inputDate || !profile) return;
-        setSaveStatus('saving');
-
-        try {
-            const docId = `${inputDate}__${getKelompokSlug(selectedKelompok)}`;
-            const sessionRef = doc(db, 'attendance_sessions', docId);
-            const dayLabel = dayjs(inputDate).format('dddd');
-
-            const records: Record<string, SessionRecord> = {};
-            Object.entries(targetRecords).forEach(([mId, status]) => {
-                if (status) {
-                    const rec: SessionRecord = { status };
-                    if (targetNotes[mId] && targetNotes[mId].trim()) {
-                        rec.note = targetNotes[mId].trim();
-                    }
-                    if (targetTimes[mId]) {
-                        rec.time = targetTimes[mId];
-                    }
-                    records[mId] = rec;
-                }
-            });
-
-            const sessionPayload: AttendanceSessionPayload = {
-                date: inputDate,
-                kelompok: selectedKelompok,
-                day_label: dayLabel,
-                records: records,
-                updated_at: serverTimestamp(),
-                updated_by: profile.uid,
-            };
-
-            if (!sessionDocExists) {
-                sessionPayload.created_at = serverTimestamp();
-                sessionPayload.created_by = profile.uid;
-            }
-
-            await setDoc(sessionRef, sessionPayload, { merge: true });
-
-            if (!sessionDocExists) {
-                await logAudit(
-                    'CREATE',
-                    'ATTENDANCE',
-                    docId,
-                    `Absensi ${selectedKelompok} - ${inputDate}`,
-                    profile,
-                    { date: inputDate, kelompok: selectedKelompok, total_records: Object.keys(records).length },
-                    `Membuat sesi absensi baru tanggal ${inputDate} untuk ${selectedKelompok}`
-                );
-            }
-
-            setSessionDocExists(true);
-            setSaveStatus('saved');
-        } catch (err) {
-            console.error("Auto save error:", err);
-            setSaveStatus('error');
-        }
-    }, [selectedKelompok, inputDate, profile, sessionDocExists]);
-
     // --- 1. FETCH DAILY SESSION FOR INPUT MODE ---
     const fetchSession = useCallback(async () => {
         if (!inputDate || !selectedKelompok) return;
+        const requestId = ++sessionRequestRef.current;
+        const sessionKey = getSessionDocId(inputDate, selectedKelompok);
         setIsSessionLoading(true);
         setSaveStatus('idle');
 
         try {
-            const docId = `${inputDate}__${getKelompokSlug(selectedKelompok)}`;
-            const sessionRef = doc(db, 'attendance_sessions', docId);
-            const snap = await getDoc(sessionRef);
+            const session = await getAttendanceSession(inputDate, selectedKelompok);
+            // Abaikan respons lama bila tanggal/kelompok sudah berganti.
+            if (requestId !== sessionRequestRef.current) return;
 
-            if (snap.exists()) {
-                setSessionDocExists(true);
-                const data = snap.data() as AttendanceSession;
-                const rMap: Record<string, 'H' | 'I' | 'S' | 'A'> = {};
-                const nMap: Record<string, string> = {};
-                const tMap: Record<string, string> = {};
-                if (data.records) {
-                    Object.entries(data.records).forEach(([mId, rec]) => {
-                        if (rec && rec.status) {
-                            rMap[mId] = rec.status;
-                            if (rec.note) nMap[mId] = rec.note;
-                            if (rec.time) tMap[mId] = rec.time;
-                        }
-                    });
-                }
-                setRecordsMap(rMap);
-                setNotesMap(nMap);
-                setTimesMap(tMap);
-                setSaveStatus('saved');
+            const rMap: Record<string, AttendanceStatus> = {};
+            const nMap: Record<string, string> = {};
+            const tMap: Record<string, string> = {};
+            if (session) {
+                knownSessionsRef.current.add(sessionKey);
+                Object.entries(session.records ?? {}).forEach(([mId, rec]) => {
+                    if (rec && rec.status) {
+                        rMap[mId] = rec.status;
+                        if (rec.note) nMap[mId] = rec.note;
+                        if (rec.time) tMap[mId] = rec.time;
+                    }
+                });
             } else {
-                setSessionDocExists(false);
-                setRecordsMap({});
-                setNotesMap({});
-                setTimesMap({});
-                setSaveStatus('idle');
+                knownSessionsRef.current.delete(sessionKey);
             }
+
+            setSessionDocExists(Boolean(session));
+            setRecordsMap(rMap);
+            setNotesMap(nMap);
+            setTimesMap(tMap);
+            setSaveStatus(session ? 'saved' : 'idle');
         } catch (err) {
+            if (requestId !== sessionRequestRef.current) return;
             console.error("Error fetching attendance session:", err);
             toast.error("Gagal memuat data absensi sesi");
         } finally {
-            setIsSessionLoading(false);
+            if (requestId === sessionRequestRef.current) setIsSessionLoading(false);
         }
+    }, [inputDate, selectedKelompok]);
+
+    useEffect(() => {
+        activeSessionKeyRef.current = inputDate && selectedKelompok
+            ? getSessionDocId(inputDate, selectedKelompok)
+            : '';
     }, [inputDate, selectedKelompok]);
 
     useEffect(() => {
@@ -317,6 +255,80 @@ export default function AttendanceLog() {
             fetchSession();
         }
     }, [fetchSession, mode]);
+
+    // --- REALTIME AUTO SAVE (per anggota) ---
+    const persistRecord = useCallback(async (
+        date: string,
+        kelompok: string,
+        memberId: string,
+        record: SessionRecord | null,
+    ) => {
+        if (!profile || !date || !kelompok) return;
+        const sessionKey = getSessionDocId(date, kelompok);
+        const isActiveSession = () => activeSessionKeyRef.current === sessionKey;
+        const sessionExists = knownSessionsRef.current.has(sessionKey);
+        // Tandai segera supaya tap berikutnya tidak ikut "membuat" sesi yang sama.
+        if (!sessionExists && record) knownSessionsRef.current.add(sessionKey);
+
+        pendingSaveCountRef.current += 1;
+        if (isActiveSession()) setSaveStatus('saving');
+
+        try {
+            const { created } = await saveAttendanceRecord({
+                date,
+                kelompok,
+                memberId,
+                record,
+                actorUid: profile.uid,
+                sessionExists,
+            });
+
+            if (created) {
+                await logAudit(
+                    'CREATE',
+                    'ATTENDANCE',
+                    sessionKey,
+                    `Absensi ${kelompok} - ${date}`,
+                    profile,
+                    { date, kelompok },
+                    `Membuat sesi absensi baru tanggal ${date} untuk ${kelompok}`
+                );
+                if (isActiveSession()) setSessionDocExists(true);
+            }
+            if (isActiveSession() && pendingSaveCountRef.current === 1) setSaveStatus('saved');
+        } catch (err) {
+            if (!sessionExists) knownSessionsRef.current.delete(sessionKey);
+            console.error("Auto save error:", err);
+            toast.error("Gagal menyimpan absensi. Data dimuat ulang dari server.");
+            if (isActiveSession()) {
+                setSaveStatus('error');
+                fetchSession();
+            }
+        } finally {
+            pendingSaveCountRef.current -= 1;
+        }
+    }, [profile, fetchSession]);
+
+    const cancelPendingNoteSave = (memberId: string) => {
+        const pending = pendingNoteSavesRef.current.get(memberId);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        pendingNoteSavesRef.current.delete(memberId);
+    };
+
+    const flushPendingNoteSaves = useCallback(() => {
+        const pendingSaves = pendingNoteSavesRef.current;
+        pendingSaves.forEach((pending) => {
+            clearTimeout(pending.timer);
+            pending.run();
+        });
+        pendingSaves.clear();
+    }, []);
+
+    // Catatan yang belum sempat tersimpan tetap dikirim saat pindah sesi / keluar halaman.
+    useEffect(() => {
+        return () => flushPendingNoteSaves();
+    }, [inputDate, selectedKelompok, flushPendingNoteSaves]);
 
     // Filter members for Input Tab
     const filteredInputMembers = useMemo(() => {
@@ -382,114 +394,79 @@ export default function AttendanceLog() {
     }, [members, selectedKelompok, selectedGender, selectedLevel, profile, searchQuery, sortBy, timesMap]);
 
     // Instant Toggle Status with Automatic Saving
-    const handleToggleMemberStatus = (memberId: string, targetStatus?: 'H' | 'I' | 'S' | 'A') => {
+    const handleToggleMemberStatus = (memberId: string, targetStatus?: AttendanceStatus) => {
+        // Jangan menulis ke sesi baru memakai data sesi lama yang masih tampil.
+        if (isSessionLoading || !selectedKelompok) return;
+
+        const current = recordsMap[memberId];
+        const newStatus = targetStatus
+            ? (current === targetStatus ? undefined : targetStatus)
+            : nextCycledStatus(current);
+        const keepNote = newStatus === 'I' || newStatus === 'S';
         const currentTime = dayjs().format('HH:mm');
 
-        setRecordsMap(prev => {
-            const next = { ...prev };
-            const current = next[memberId];
-            let newStatus: 'H' | 'I' | 'S' | 'A' | undefined = undefined;
+        cancelPendingNoteSave(memberId);
+        setRecordsMap(prev => newStatus ? { ...prev, [memberId]: newStatus } : withoutKey(prev, memberId));
+        if (!keepNote) setNotesMap(prev => withoutKey(prev, memberId));
+        setTimesMap(prev => newStatus ? { ...prev, [memberId]: currentTime } : withoutKey(prev, memberId));
 
-            if (targetStatus) {
-                if (current === targetStatus) {
-                    delete next[memberId];
-                } else {
-                    next[memberId] = targetStatus;
-                    newStatus = targetStatus;
-                }
-            } else {
-                if (!current) newStatus = 'H';
-                else if (current === 'H') newStatus = 'I';
-                else if (current === 'I') newStatus = 'S';
-                else if (current === 'S') newStatus = 'A';
-
-                if (newStatus) {
-                    next[memberId] = newStatus;
-                } else {
-                    delete next[memberId];
-                }
-            }
-
-            let nextNotes = notesMap;
-            if (newStatus !== 'I' && newStatus !== 'S') {
-                if (notesMap[memberId]) {
-                    nextNotes = { ...notesMap };
-                    delete nextNotes[memberId];
-                    setNotesMap(nextNotes);
-                }
-            }
-
-            const nextTimes = { ...timesMap };
-            if (newStatus) {
-                nextTimes[memberId] = currentTime;
-            } else {
-                delete nextTimes[memberId];
-            }
-            setTimesMap(nextTimes);
-
-            autoSaveSession(next, nextNotes, nextTimes);
-            return next;
-        });
+        void persistRecord(
+            inputDate,
+            selectedKelompok,
+            memberId,
+            newStatus
+                ? { status: newStatus, note: keepNote ? notesMap[memberId] : undefined, time: currentTime }
+                : null,
+        );
     };
 
     // Note Change Handler with Debounced Auto Saving
     const handleNoteChange = (memberId: string, text: string) => {
-        const nextNotes = { ...notesMap, [memberId]: text };
-        setNotesMap(nextNotes);
+        setNotesMap(prev => ({ ...prev, [memberId]: text }));
 
-        if (noteDebounceTimer.current) {
-            clearTimeout(noteDebounceTimer.current);
-        }
-        noteDebounceTimer.current = setTimeout(() => {
-            autoSaveSession(recordsMap, nextNotes, timesMap);
-        }, 400);
+        cancelPendingNoteSave(memberId);
+        const status = recordsMap[memberId];
+        if (!status || !selectedKelompok) return;
+
+        const date = inputDate;
+        const kelompok = selectedKelompok;
+        const record: SessionRecord = { status, note: text, time: timesMap[memberId] };
+        const run = () => { void persistRecord(date, kelompok, memberId, record); };
+        const timer = setTimeout(() => {
+            pendingNoteSavesRef.current.delete(memberId);
+            run();
+        }, NOTE_SAVE_DELAY_MS);
+        pendingNoteSavesRef.current.set(memberId, { timer, run });
     };
 
     // --- 2. REKAP ABSENSI AGGREGATOR ---
     const fetchRekapData = useCallback(async () => {
         if (!rekapStartDate || !rekapEndDate) return;
+        if (dayjs(rekapEndDate).isBefore(dayjs(rekapStartDate))) {
+            toast.error("Tanggal akhir harus setelah tanggal mulai");
+            return;
+        }
+
+        const requestId = ++rekapRequestRef.current;
         setIsRekapLoading(true);
 
         try {
-            const start = dayjs(rekapStartDate);
-            const end = dayjs(rekapEndDate);
-            if (end.isBefore(start)) {
-                toast.error("Tanggal akhir harus setelah tanggal mulai");
-                setIsRekapLoading(false);
-                return;
-            }
-
-            let q = query(
-                collection(db, 'attendance_sessions'),
-                where('date', '>=', rekapStartDate),
-                where('date', '<=', rekapEndDate)
+            const sessionDocs = await getAttendanceSessionsInRange(
+                rekapStartDate,
+                rekapEndDate,
+                rekapKelompok === 'SEMUA' ? null : rekapKelompok,
             );
+            // Abaikan respons lama bila filter sudah berganti.
+            if (requestId !== rekapRequestRef.current) return;
 
-            if (rekapKelompok !== 'SEMUA') {
-                q = query(
-                    collection(db, 'attendance_sessions'),
-                    where('date', '>=', rekapStartDate),
-                    where('date', '<=', rekapEndDate),
-                    where('kelompok', '==', rekapKelompok)
-                );
-            }
-
-            const querySnap = await getDocs(q);
-            const sessionDocs: AttendanceSession[] = [];
-            querySnap.forEach(d => {
-                sessionDocs.push(d.data() as AttendanceSession);
-            });
-
-            sessionDocs.sort((a, b) => a.date.localeCompare(b.date));
             setFetchedSessions(sessionDocs);
-
-            const allDates = sessionDocs.map(s => s.date);
-            setSelectedSessionDates(allDates);
+            setSelectedSessionDates(Array.from(new Set(sessionDocs.map(s => s.date))));
         } catch (err) {
+            if (requestId !== rekapRequestRef.current) return;
             console.error("Error fetching sessions for rekap:", err);
             toast.error("Gagal memuat data sesi pengajian");
         } finally {
-            setIsRekapLoading(false);
+            if (requestId === rekapRequestRef.current) setIsRekapLoading(false);
         }
     }, [rekapStartDate, rekapEndDate, rekapKelompok]);
 
@@ -498,6 +475,12 @@ export default function AttendanceLog() {
             fetchRekapData();
         }
     }, [fetchRekapData, mode]);
+
+    // Satu tanggal bisa punya beberapa sesi (beda kelompok) saat filter "SEMUA".
+    const sessionDates = useMemo(
+        () => Array.from(new Set(fetchedSessions.map(s => s.date))),
+        [fetchedSessions],
+    );
 
     // Recalculate Rekap Summaries (3 Categories: Hadir, Izin&Sakit, Alfa)
     useEffect(() => {
@@ -528,13 +511,25 @@ export default function AttendanceLog() {
             return true;
         });
 
+        // Anggota hanya "diharapkan hadir" di sesi kelompoknya sendiri, supaya
+        // rekap "SEMUA" tidak menghitung sesi kelompok lain sebagai Alfa.
+        const sessionsByKelompok = new Map<string, AttendanceSession[]>();
+        activeSessions.forEach(sDoc => {
+            const key = getKelompokSlug(sDoc.kelompok || '');
+            sessionsByKelompok.set(key, [...(sessionsByKelompok.get(key) ?? []), sDoc]);
+        });
+
         let overallH = 0, overallI = 0, overallS = 0, overallA = 0;
-        const levelsMap: Record<string, { totalMembers: number; H: number; I: number; S: number; A: number }> = {};
+        let totalPossibleOverall = 0;
+        const levelsMap: Record<string, { totalMembers: number; totalExpected: number; H: number; I: number; S: number; A: number }> = {};
 
         const summaryList = targetMembers.map(m => {
             let hCount = 0, iCount = 0, sCount = 0, aCount = 0;
+            const memberSessions = sessionsByKelompok.get(getKelompokSlug(m.kelompok || '')) ?? [];
+            const memberSessionCount = memberSessions.length;
+            totalPossibleOverall += memberSessionCount;
 
-            activeSessions.forEach(sDoc => {
+            memberSessions.forEach(sDoc => {
                 const rec = sDoc.records ? sDoc.records[m.uuid] : undefined;
                 if (rec && rec.status) {
                     if (rec.status === 'H') hCount++;
@@ -553,15 +548,16 @@ export default function AttendanceLog() {
 
             const mLevel = m.level || 'Lainnya';
             if (!levelsMap[mLevel]) {
-                levelsMap[mLevel] = { totalMembers: 0, H: 0, I: 0, S: 0, A: 0 };
+                levelsMap[mLevel] = { totalMembers: 0, totalExpected: 0, H: 0, I: 0, S: 0, A: 0 };
             }
             levelsMap[mLevel].totalMembers += 1;
+            levelsMap[mLevel].totalExpected += memberSessionCount;
             levelsMap[mLevel].H += hCount;
             levelsMap[mLevel].I += iCount;
             levelsMap[mLevel].S += sCount;
             levelsMap[mLevel].A += aCount;
 
-            const pct = totalSessionsCount > 0 ? Math.round((hCount / totalSessionsCount) * 100) : 0;
+            const pct = memberSessionCount > 0 ? Math.round((hCount / memberSessionCount) * 100) : 0;
 
             return {
                 memberId: m.uuid,
@@ -575,12 +571,11 @@ export default function AttendanceLog() {
                 I: iCount,
                 S: sCount,
                 A: aCount,
-                totalScheduled: totalSessionsCount,
+                totalScheduled: memberSessionCount,
                 percentage: pct
             };
         }).sort((a, b) => a.order - b.order);
 
-        const totalPossibleOverall = targetMembers.length * totalSessionsCount;
         const pctHadirOverall = totalPossibleOverall > 0 ? Math.round((overallH / totalPossibleOverall) * 100) : 0;
         const pctIzinSakitOverall = totalPossibleOverall > 0 ? Math.round(((overallI + overallS) / totalPossibleOverall) * 100) : 0;
         const pctAlfaOverall = totalPossibleOverall > 0 ? Math.max(0, 100 - pctHadirOverall - pctIzinSakitOverall) : 0;
@@ -600,7 +595,7 @@ export default function AttendanceLog() {
         });
 
         const levelList = Object.entries(levelsMap).map(([lvlName, stat]) => {
-            const totalPossibleLvl = stat.totalMembers * totalSessionsCount;
+            const totalPossibleLvl = stat.totalExpected;
             const pctH = totalPossibleLvl > 0 ? Math.round((stat.H / totalPossibleLvl) * 100) : 0;
             const pctIS = totalPossibleLvl > 0 ? Math.round(((stat.I + stat.S) / totalPossibleLvl) * 100) : 0;
             const pctA = totalPossibleLvl > 0 ? Math.max(0, 100 - pctH - pctIS) : 0;
@@ -632,10 +627,10 @@ export default function AttendanceLog() {
     };
 
     const handleToggleAllSessions = () => {
-        if (selectedSessionDates.length === fetchedSessions.length) {
+        if (selectedSessionDates.length === sessionDates.length) {
             setSelectedSessionDates([]);
         } else {
-            setSelectedSessionDates(fetchedSessions.map(s => s.date));
+            setSelectedSessionDates(sessionDates);
         }
     };
 
@@ -703,7 +698,7 @@ export default function AttendanceLog() {
             const detailRows: (string | number)[][] = [
                 [`REKAP KEHADIRAN JAMAAH - ${rekapKelompok === 'SEMUA' ? 'SEMUA KELOMPOK' : rekapKelompok.toUpperCase()}`],
                 [`Periode`, `${dayjs(rekapStartDate).format('DD MMMM YYYY')} s/d ${dayjs(rekapEndDate).format('DD MMMM YYYY')}`],
-                [`Total Sesi Pengajian`, `${selectedSessionDates.length} Sesi (${selectedSessionDates.join(', ')})`],
+                [`Total Sesi Pengajian`, `${overallSummary.totalSessions} Sesi (${selectedSessionDates.join(', ')})`],
                 [''],
                 ['No', 'Nama Lengkap', 'Alias', 'Kelompok', 'Jenjang / Level', 'Hadir (H)', 'Izin (I)', 'Sakit (S)', 'Alfa (A)', 'Total Sesi', '% Kehadiran']
             ];
@@ -795,7 +790,7 @@ export default function AttendanceLog() {
         let msg = `*REKAP KEHADIRAN PENGAJIAN*\n`;
         msg += `🗓 Periode: ${dayjs(rekapStartDate).format('DD MMM')} - ${dayjs(rekapEndDate).format('DD MMM YYYY')}\n`;
         msg += `📌 Kelompok: ${rekapKelompok === 'SEMUA' ? 'Semua Kelompok' : rekapKelompok}\n`;
-        msg += `⏱ Total Sesi Pengajian: ${selectedSessionDates.length} Sesi\n\n`;
+        msg += `⏱ Total Sesi Pengajian: ${overallSummary.totalSessions} Sesi\n\n`;
 
         msg += `📊 *RINGKASAN GABUNGAN SEMUA JENJANG:*\n`;
         msg += `• Hadir: *${overallSummary.pctHadir}%* (${overallSummary.H} presensi)\n`;
@@ -1423,7 +1418,7 @@ export default function AttendanceLog() {
                             <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
                                     <CalendarDays size={18} className="text-blue-600" />
-                                    Tanggal Sesi Pengajian ({selectedSessionDates.length} / {fetchedSessions.length} Terpilih)
+                                    Tanggal Sesi Pengajian ({selectedSessionDates.length} / {sessionDates.length} Terpilih)
                                 </h3>
                                 {fetchedSessions.length > 0 && (
                                     <button
@@ -1431,7 +1426,7 @@ export default function AttendanceLog() {
                                         onClick={handleToggleAllSessions}
                                         className="text-xs font-bold text-blue-600 hover:text-blue-700"
                                     >
-                                        {selectedSessionDates.length === fetchedSessions.length ? 'Batal Semua' : 'Pilih Semua'}
+                                        {selectedSessionDates.length === sessionDates.length ? 'Batal Semua' : 'Pilih Semua'}
                                     </button>
                                 )}
                             </div>
@@ -1442,20 +1437,20 @@ export default function AttendanceLog() {
                                 </p>
                             ) : (
                                 <div className="flex flex-wrap gap-2 pt-1">
-                                    {fetchedSessions.map(s => {
-                                        const isSelected = selectedSessionDates.includes(s.date);
+                                    {sessionDates.map(date => {
+                                        const isSelected = selectedSessionDates.includes(date);
                                         return (
                                             <button
-                                                key={s.date}
+                                                key={date}
                                                 type="button"
-                                                onClick={() => toggleSessionDate(s.date)}
+                                                onClick={() => toggleSessionDate(date)}
                                                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${isSelected
                                                         ? 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-200'
                                                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                                                     }`}
                                             >
                                                 <Check size={14} className={isSelected ? 'opacity-100' : 'opacity-0'} />
-                                                {dayjs(s.date).format('dddd, DD MMM YYYY')}
+                                                {dayjs(date).format('dddd, DD MMM YYYY')}
                                             </button>
                                         );
                                     })}
@@ -1802,7 +1797,8 @@ export default function AttendanceLog() {
                     <span>Excel</span>
                 </button>
 
-                {/* WhatsApp Floating Button */}
+                {/* WhatsApp Floating Button (hanya rekap yang dibagikan) */}
+                {mode === 'rekap' && (
                 <button
                     type="button"
                     onClick={() => setIsShareModalOpen(true)}
@@ -1812,6 +1808,7 @@ export default function AttendanceLog() {
                     <Share2 size={18} className="group-hover:scale-110 transition-transform" />
                     <span>WhatsApp</span>
                 </button>
+                )}
             </div>
 
             {/* Modal Share WA */}

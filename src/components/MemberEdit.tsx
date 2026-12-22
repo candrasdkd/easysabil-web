@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { doc, getDoc, updateDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { deleteField, doc, getDoc, updateDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase/client';
 import { useAuth } from '../contexts/auth';
+import { hasGroupScopedAccess } from '../types/auth';
 import toast from 'react-hot-toast';
 import { useParams } from 'react-router';
 import {
@@ -106,6 +107,9 @@ export default function MemberEdit() {
             let sambungNgajiStatus = '';
 
             if (isMudaMudiRole(profile?.status) && isMudaMudiLevel(data.level)) {
+                // Data lama mungkin masih tersimpan di dokumen utama.
+                occupationStatus = data.occupation_status || '';
+                sambungNgajiStatus = data.sambung_ngaji_status || '';
                 try {
                     const mudaMudiSnap = await getDoc(doc(db, 'sensus', uuid, 'muda_mudi_info', 'detail'));
                     if (mudaMudiSnap.exists()) {
@@ -257,16 +261,15 @@ export default function MemberEdit() {
                 is_educate: formValues.is_educate,
                 is_active: formValues.is_active,
                 is_duafa: formValues.is_duafa,
-                order: formValues.order,
-                occupation_status: formValues.occupation_status || '',
-                sambung_ngaji_status: formValues.sambung_ngaji_status || '',
+                // Dokumen lama bisa belum punya `order`; Firestore menolak `undefined`.
+                ...(formValues.order !== undefined ? { order: formValues.order } : {}),
             };
 
-            const docRef = doc(db, 'sensus', id as string);
-            await updateDoc(docRef, body);
-
-            // Handle subcollection Muda/i info
-            if (isMudaMudiRole(profile?.status) && isMudaMudiLevel(formValues.education)) {
+            // Info Muda/i hanya disimpan di subcollection (dibatasi rules untuk pengurus
+            // Muda/i). Pengurus lain tidak pernah menyentuh field ini, jadi tidak lagi
+            // mengosongkannya.
+            const canEditMudaMudi = isMudaMudiRole(profile?.status) && isMudaMudiLevel(formValues.education);
+            if (canEditMudaMudi) {
                 const mudaMudiData = {
                     occupation_status: formValues.occupation_status || '',
                     sambung_ngaji_status: formValues.sambung_ngaji_status || '',
@@ -275,6 +278,12 @@ export default function MemberEdit() {
                 };
                 await setDoc(doc(db, 'sensus', id as string, 'muda_mudi_info', 'detail'), mudaMudiData, { merge: true });
             }
+
+            const docRef = doc(db, 'sensus', id as string);
+            await updateDoc(docRef, canEditMudaMudi
+                // Sudah pindah ke subcollection: hapus salinan lama di dokumen utama.
+                ? { ...body, occupation_status: deleteField(), sambung_ngaji_status: deleteField() }
+                : body);
 
             // Hitung perubahan (diff)
             const changes: Record<string, { old: unknown, new: unknown }> = {};
@@ -507,7 +516,7 @@ export default function MemberEdit() {
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             {/* Kelompok */}
-                            {profile?.status !== 3 && profile?.status !== 5 && (
+                            {!hasGroupScopedAccess(profile) && (
                                 <div className="md:col-span-2">
                                     <Label required>Kelompok</Label>
                                     <div className="relative">

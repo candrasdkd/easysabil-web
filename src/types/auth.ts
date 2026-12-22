@@ -36,6 +36,18 @@ export function hasGroupScopedAccess(
     return profile?.status === 3 || profile?.status === 5;
 }
 
+/**
+ * Pemesanan (pesanan & kategori): Super Admin, Admin, dan Pengurus Kelompok
+ * (status 3) Kelompok 1. Harus sama dengan `canManageOrders()` di firestore.rules.
+ */
+export function canManageOrders(
+    profile: Pick<UserProfile, 'status' | 'kelompok'> | null | undefined,
+): boolean {
+    if (!profile) return false;
+    if (profile.status === 0 || profile.status === 1) return true;
+    return profile.status === 3 && profile.kelompok === 'Kelompok 1';
+}
+
 export function canAccessAttendance(
     profile: Pick<UserProfile, 'status' | 'kelompok'> | null | undefined,
 ): boolean {

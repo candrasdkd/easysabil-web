@@ -116,7 +116,7 @@ export const useOrdersStore = create<OrdersState>((set, get) => ({
 
     invalidate: () => {
         activeOrdersRequest += 1;
-        set({ lastFetchedAt: null, isInitialized: false, loading: false });
+        set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
 }));
 
@@ -165,6 +165,6 @@ export const useOrderDropdownsStore = create<DropdownsState>((set, get) => ({
 
     invalidate: () => {
         activeDropdownsRequest += 1;
-        set({ lastFetchedAt: null, isInitialized: false, loading: false });
+        set({ lastFetchedAt: null, isInitialized: false, loading: false, error: null });
     },
 }));

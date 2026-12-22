@@ -13,7 +13,9 @@ export default function AdminUsersPage() {
     const { profile: currentUserProfile, user: currentUser } = useAuth();
 
     const isSuperAdmin = currentUserProfile?.status === 0;
-    const isAdmin = currentUserProfile?.status === 1;
+    // Admin hanya boleh mengaktifkan/menonaktifkan akun selain Super Admin
+    // (lihat aturan users di firestore.rules).
+    const canToggleUser = (target: UserProfile) => isSuperAdmin || target.status !== 0;
 
     const fetchUsers = useCallback(async () => {
         setLoading(true);
@@ -23,13 +25,8 @@ export default function AdminUsersPage() {
             querySnapshot.forEach((docSnap) => {
                 const data = docSnap.data() as UserProfile;
                 if (data.uid === currentUser?.uid) return;
-                if (isSuperAdmin || isAdmin) {
-                    fetchedUsers.push(data);
-                } else {
-                    if (data.status !== 0 && data.kelompok === currentUserProfile?.kelompok) {
-                        fetchedUsers.push(data);
-                    }
-                }
+                // Halaman ini hanya untuk Super Admin & Admin (routes.tsx: adminOnly).
+                fetchedUsers.push(data);
             });
             fetchedUsers.sort((a, b) => a.status - b.status);
             setUsers(fetchedUsers);
@@ -39,7 +36,7 @@ export default function AdminUsersPage() {
         } finally {
             setLoading(false);
         }
-    }, [currentUser?.uid, currentUserProfile?.kelompok, isAdmin, isSuperAdmin]);
+    }, [currentUser?.uid]);
 
     useEffect(() => {
         if (currentUser?.uid) {
@@ -167,6 +164,7 @@ export default function AdminUsersPage() {
                                         </span>
                                     </td>
                                     <td className="px-4 py-3">
+                                        {canToggleUser(u) ? (
                                         <button
                                             onClick={() => handleToggleActive(u.uid, u.isActive)}
                                             disabled={togglingUids.has(u.uid)}
@@ -177,6 +175,9 @@ export default function AdminUsersPage() {
                                             )}
                                             {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
                                         </button>
+                                        ) : (
+                                            <span className="text-xs text-slate-400">Hanya Super Admin</span>
+                                        )}
                                     </td>
                                 </tr>
                             ))}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { collection, addDoc, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase/client';
 import { useAuth } from '../contexts/auth';
+import { hasGroupScopedAccess } from '../types/auth';
 import toast from 'react-hot-toast';
 import dayjs from 'dayjs';
 import {
@@ -79,6 +80,14 @@ export default function MemberCreate() {
 
     const [formValues, setFormValues] = useState(INITIAL_FORM_VALUES);
 
+    // Pengurus kelompok (status 3/5) tidak bisa memilih kelompok, jadi kelompoknya
+    // harus tetap terisi setiap kali form dikosongkan.
+    const scopedKelompok = hasGroupScopedAccess(profile) ? profile?.kelompok ?? '' : '';
+    const resetForm = () => {
+        setFormValues({ ...INITIAL_FORM_VALUES, kelompok: scopedKelompok });
+        setFamilySearch('');
+    };
+
     const filteredKeluarga = keluargaOptions.filter(k =>
         k.name.toLowerCase().includes(familySearch.toLowerCase())
     );
@@ -87,7 +96,7 @@ export default function MemberCreate() {
         if (profile) {
             fetchFamilies(profile);
             // Auto-set kelompok for status 3/5 users
-            if ((profile.status === 3 || profile.status === 5) && profile.kelompok) {
+            if (hasGroupScopedAccess(profile) && profile.kelompok) {
                 setFormValues(prev => ({ ...prev, kelompok: profile.kelompok }));
             }
         }
@@ -188,8 +197,6 @@ export default function MemberCreate() {
                 is_duafa: formValues.is_duafa,
                 is_active: true,
                 order: formValues.order,
-                occupation_status: formValues.occupation_status || '',
-                sambung_ngaji_status: formValues.sambung_ngaji_status || '',
                 created_at: new Date().toISOString(),
             };
 
@@ -198,7 +205,16 @@ export default function MemberCreate() {
             const { error, id: newDocId } = await addDoc(collection(db, 'sensus'), cleanBody).then(docRef => ({ error: null, id: docRef.id })).catch(err => ({ error: err, id: null }));
             if (error) throw error;
 
-            // Handle Muda/i info subcollection
+            // Anggota sudah tersimpan: segarkan cache dulu supaya tidak
+            // terjadi duplikat kalau langkah berikutnya gagal lalu user menyimpan ulang.
+            useMembersStore.getState().invalidate();
+            useRoleMembersStore.getState().invalidate();
+
+            await logAudit('CREATE', 'MEMBER', newDocId as string, formValues.name, profile, cleanBody, `Menambahkan anggota baru: ${formValues.name}`);
+
+            // Info Muda/i hanya disimpan di subcollection (dibatasi rules untuk
+            // pengurus Muda/i), tidak di dokumen utama yang bisa dibaca semua pengurus.
+            let mudaMudiSaved = true;
             if (newDocId && isMudaMudiRole(profile?.status) && isMudaMudiLevel(formValues.education)) {
                 if (formValues.occupation_status || formValues.sambung_ngaji_status) {
                     const mudaMudiData = {
@@ -207,22 +223,23 @@ export default function MemberCreate() {
                         updated_at: serverTimestamp(),
                         updated_by: profile?.uid || ''
                     };
-                    await setDoc(doc(db, 'sensus', newDocId, 'muda_mudi_info', 'detail'), mudaMudiData);
-                    await logAudit('UPDATE', 'MEMBER', newDocId, formValues.name, profile, mudaMudiData, 'Inisialisasi info Muda/i (Pekerjaan/Sambung Ngaji)');
+                    try {
+                        await setDoc(doc(db, 'sensus', newDocId, 'muda_mudi_info', 'detail'), mudaMudiData);
+                        await logAudit('UPDATE', 'MEMBER', newDocId, formValues.name, profile, mudaMudiData, 'Inisialisasi info Muda/i (Pekerjaan/Sambung Ngaji)');
+                    } catch (mudaMudiError) {
+                        console.error(mudaMudiError);
+                        mudaMudiSaved = false;
+                    }
                 }
             }
 
-            // Sukses toast update
-            toast.success('Data berhasil disimpan', { id: toastId });
+            if (mudaMudiSaved) {
+                toast.success('Data berhasil disimpan', { id: toastId });
+            } else {
+                toast.error('Anggota tersimpan, tetapi info Muda/i gagal disimpan. Lengkapi lewat menu Edit.', { id: toastId });
+            }
 
-            // Audit Log
-            await logAudit('CREATE', 'MEMBER', newDocId as string, formValues.name, profile, cleanBody, `Menambahkan anggota baru: ${formValues.name}`);
-
-            useMembersStore.getState().invalidate();
-            useRoleMembersStore.getState().invalidate();
-
-            setFormValues(INITIAL_FORM_VALUES);
-            setFamilySearch('');
+            resetForm();
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
         } catch (error: unknown) {
@@ -403,7 +420,7 @@ export default function MemberCreate() {
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             {/* Kelompok */}
-                            {profile?.status !== 3 && profile?.status !== 5 && (
+                            {!hasGroupScopedAccess(profile) && (
                                 <div className="md:col-span-2">
                                     <Label required>Kelompok</Label>
                                     <div className="relative">
@@ -524,7 +541,7 @@ export default function MemberCreate() {
                     )}
 
                     <div className="p-6 sm:p-8 border-t border-slate-100 bg-white flex flex-col-reverse sm:flex-row justify-end gap-3">
-                        <button type="button" onClick={() => setFormValues(INITIAL_FORM_VALUES)} className="px-6 py-3 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 transition-colors">Reset Form</button>
+                        <button type="button" onClick={resetForm} className="px-6 py-3 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 transition-colors">Reset Form</button>
                         <button type="submit" disabled={isSubmitting} className="px-8 py-3 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 shadow-lg shadow-blue-200 transition-all flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed">{isSubmitting ? <Loader2 className="animate-spin" /> : <Save size={18} />} Simpan Data</button>
                     </div>
                 </form>
